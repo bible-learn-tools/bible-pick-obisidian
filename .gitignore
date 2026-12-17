@@ -9,3 +9,4 @@ test-profile/
 Bible-Peek-Demo/
 
 .DS_Store
+!/bible-peek-v0.1.0.zip

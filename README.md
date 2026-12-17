@@ -4,6 +4,8 @@
 
 ## 快速体验
 
+[下载安装包](bible-peek-v0.1.0.zip) 可直接按下文手动安装。如果从源码开始，先运行下方的构建与发布命令生成演示库。
+
 在 Obsidian 的仓库管理器选择「打开本地仓库」，选择本项目的 **Bible-Peek-Demo** 文件夹。这个独立演示库已放入示例笔记和插件。核实路径和代码来源后，允许此演示库加载第三方插件，在设置中确认「经文速览 Bible Peek」已开启。打开「示例笔记」，点击第一行的【创12:1】。
 
 ## 手动安装
@@ -43,6 +45,6 @@
 使用 Node.js 22、npm、zip 和 unzip。在项目根目录运行 `npm ci --ignore-scripts` 安装锁定的依赖，再执行 `npm run release`。构建使用 data/ 内两份已固定 SHA-256 的原始档案。构建器验证每个 VPL 节号与 USFM 一致，再生成 data/bible.json，按卷延迟解析。构建不会从网上下载经文。
 
 - `npm test` 校验底本、执行 TypeScript 检查、生成 dist/bible-peek 并运行单元与组件测试。
-- `npm run release` 另生成 zip 和校验值，在 test-vault 更新测试插件并验证包内文件及离线加载。不会向用户其他仓库安装。
+- `npm run release` 另生成 zip 和校验值，在 test-vault 和 Bible-Peek-Demo 更新测试插件并验证包内文件及离线加载。不会向用户其他仓库安装。
 - `npm run preview` 在本机 127.0.0.1:48129 提供浏览器组件测试页，用 Ctrl+C 结束。
 - [测试报告](测试报告.md) 列出验证边界及客户端复验步骤。
