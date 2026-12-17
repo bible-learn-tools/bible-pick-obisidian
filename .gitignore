@@ -1,0 +1,9 @@
+node_modules/
+dist/
+test-vault/
+*.zip
+!data/*.zip
+data/bible.json
+tests/.run*
+test-profile/
+Bible-Peek-Demo/

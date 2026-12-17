@@ -1,0 +1,35 @@
+{
+  "edition": "简体新标点和合本 · 神版",
+  "source": "https://ebible.org/bible/details.php?id=cmn-cu89s",
+  "license": "Public Domain",
+  "sourceDate": "2026-11-10",
+  "files": {
+    "cmn-cu89s_vpl.zip": {
+      "url": "https://ebible.org/Scriptures/cmn-cu89s_vpl.zip",
+      "sha256": "cc7b6514be85e485014a42b3b1756555c99066a86044a57ae66e6494b22f0d67"
+    },
+    "cmn-cu89s_usfm.zip": {
+      "url": "https://ebible.org/Scriptures/cmn-cu89s_usfm.zip",
+      "sha256": "569bca1d5e5b33142b63d2856ba4a9f53c8087c66c1f53f9e4ed8f44630555f9"
+    }
+  },
+  "books": 66,
+  "chapters": 1189,
+  "rows": 31021,
+  "merged": 70,
+  "verses": 31092,
+  "omitted": [
+    "MAT 18:11",
+    "MAT 23:14",
+    "MRK 7:16",
+    "MRK 15:28",
+    "LUK 17:36",
+    "LUK 23:17",
+    "JHN 5:4",
+    "ACT 8:37",
+    "ACT 15:34",
+    "ACT 24:7",
+    "ACT 28:29"
+  ],
+  "sha256": "0abb63fbe63243ab5c4cb1e94d6a51de4f9bcdaeb2f9096bf542520e2e8ec3e4"
+}
