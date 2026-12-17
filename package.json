@@ -1,14 +1,25 @@
 {
-  "name":"bible-peek","version":"0.1.0","private":true,"type":"module",
-  "scripts":{
-    "data":"node scripts/data.mjs",
-    "build":"npm run data && tsc --noEmit && node scripts/build.mjs",
-    "test":"npm run build && node scripts/test.mjs",
-    "release":"npm test && node scripts/release.mjs"
+  "name": "bible-peek",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "data": "node scripts/data.mjs",
+    "build": "npm run data && tsc --noEmit && node scripts/build.mjs",
+    "test": "npm run build && node scripts/test.mjs",
+    "release": "npm test && node scripts/release.mjs && node --test tests/package.mjs",
+    "preview": "npm run data && node scripts/preview.mjs",
+    "format": "prettier --write src/*.ts scripts/*.mjs tests/*.ts tests/*.mjs styles.css"
   },
-  "devDependencies":{
-    "obsidian":"1.12.3","@codemirror/state":"6.5.0","@codemirror/view":"6.38.6",
-    "@codemirror/language":"^6.11.0","@codemirror/lang-markdown":"^6.3.0",
-    "esbuild":"0.25.12","typescript":"~5.9.3","jsdom":"^26.1.0"
+  "devDependencies": {
+    "@codemirror/lang-markdown": "^6.3.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "6.5.0",
+    "@codemirror/view": "6.38.6",
+    "esbuild": "0.25.12",
+    "jsdom": "^26.1.0",
+    "obsidian": "1.12.3",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3"
   }
 }

@@ -7,3 +7,5 @@ data/bible.json
 tests/.run*
 test-profile/
 Bible-Peek-Demo/
+
+.DS_Store
