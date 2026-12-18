@@ -89,3 +89,57 @@
   font: 500 0.78em var(--font-interface);
   font-variant-numeric: tabular-nums;
 }
+.bp-popover .bp-pin {
+  color: var(--text-muted);
+  padding: 0 6px;
+  background: transparent;
+  box-shadow: none;
+}
+.bp-popover .bp-pin svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+  transform: rotate(32deg);
+}
+.bp-popover .bp-pin[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.bp-popover .bp-pin[aria-pressed="true"] svg {
+  transform: none;
+  fill: currentColor;
+}
+.bp-popover.bp-pinned {
+  border-color: var(--text-accent);
+}
+.bp-popover .bp-body p {
+  cursor: pointer;
+  border-radius: 5px;
+  margin-inline: -7px;
+  padding: 3px 7px;
+}
+.bp-popover .bp-body p:hover {
+  background: var(--background-modifier-hover);
+}
+.bp-popover .bp-body p[aria-checked="true"] {
+  background: color-mix(in srgb, var(--text-accent) 13%, transparent);
+  box-shadow: inset 3px 0 var(--text-accent);
+}
+.bp-popover :focus-visible {
+  outline: 2px solid var(--text-accent);
+}
+@media (max-width: 390px) {
+  .bp-popover header {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .bp-popover header div {
+    min-width: 90px;
+  }
+}

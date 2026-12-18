@@ -4,7 +4,9 @@ import { editorInfoField, editorLivePreviewField } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
-const pop = new Popover();
+const pop = new Popover(() =>
+  document.querySelector("select")!.value === "passage" ? "passage" : "verse",
+);
 decorateReading(document.querySelector("article")!, pop);
 new EditorView({
   parent: document.querySelector("main")!,

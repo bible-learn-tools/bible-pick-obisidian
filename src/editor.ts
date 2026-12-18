@@ -96,7 +96,7 @@ export function editorSupport(popup: Popover) {
           if (pos !== null) {
             e.preventDefault();
             e.stopPropagation();
-            popup.close();
+            popup.dismiss();
             this.view.focus();
             this.view.dispatch({ selection: { anchor: pos } });
           }
@@ -128,7 +128,8 @@ export function editorSupport(popup: Popover) {
         const changed =
           live(update.view) !==
           !!update.startState.field(editorLivePreviewField, false);
-        if (update.docChanged || changed) popup.close(this.view.dom);
+        if (changed) popup.close(this.view.dom);
+        else if (update.docChanged) popup.dismiss(this.view.dom);
         if (
           update.docChanged ||
           update.viewportChanged ||

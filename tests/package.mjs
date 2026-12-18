@@ -77,7 +77,24 @@ const fields = {
   editorInfoField: createField({ editor: {} }),
 };
 class Plugin {
-  app = { workspace: { on: () => ({}) } };
+  events = {};
+  app = {
+    workspace: {
+      on: (name, fn) => {
+        this.events[name] = fn;
+        return {};
+      },
+    },
+  };
+  async loadData() {
+    return this.data;
+  }
+  async saveData(data) {
+    this.data = data;
+  }
+  addSettingTab(tab) {
+    this.tab = tab;
+  }
   cleanup = [];
   registerMarkdownPostProcessor(processor) {
     this.post = processor;
@@ -97,10 +114,43 @@ class Plugin {
   }
 }
 class MarkdownRenderChild extends Plugin {}
-const host = { obsidian: { Plugin, MarkdownRenderChild, ...fields } };
+class PluginSettingTab {
+  containerEl = { empty() {} };
+}
+class Setting {
+  setName() {
+    return this;
+  }
+  setDesc() {
+    return this;
+  }
+  addDropdown(setup) {
+    setup({
+      addOption() {
+        return this;
+      },
+      setValue(v) {
+        Setting.value = v;
+        return this;
+      },
+      onChange(fn) {
+        Setting.change = fn;
+      },
+    });
+  }
+}
+const host = {
+  obsidian: {
+    Plugin,
+    MarkdownRenderChild,
+    PluginSettingTab,
+    Setting,
+    ...fields,
+  },
+};
 for (const name of ["language", "state", "view"])
   host["@codemirror/" + name] = require("@codemirror/" + name);
-function boot(bundle) {
+async function boot(bundle, data) {
   const module = { exports: {} };
   const sandbox = {
     module,
@@ -111,10 +161,11 @@ function boot(bundle) {
   };
   runInNewContext(bundle, sandbox, { timeout: 4000 });
   const plugin = new module.exports.default();
-  plugin.onload();
+  plugin.data = data;
+  await plugin.onload();
   return plugin;
 }
-test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", () => {
+test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", async () => {
   assert.equal(manifest.id, "bible-peek");
   assert.equal(
     manifest.version,
@@ -145,8 +196,19 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     Object.defineProperty(globalThis, k, { value: w[k], configurable: true });
   const main = doc.querySelector("main"),
     html = main.innerHTML;
+  let saved;
+  let copied;
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: (s) => {
+        copied = s;
+      },
+    },
+  });
   for (let i = 0; i < 2; i++) {
-    const plugin = boot(bundle);
+    const plugin = await boot(bundle, saved);
+    plugin.tab.display();
+    assert.equal(Setting.value, i ? "passage" : "verse");
     const children = [];
     plugin.post(main, {
       addChild(child) {
@@ -156,6 +218,25 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     const [cross, long] = main.querySelectorAll(".bp-ref");
     cross.click();
     assert.equal(doc.querySelectorAll(".bp-body p").length, 6);
+    doc.querySelector(".bp-copy").click();
+    assert.ok(copied.startsWith(i ? "【创11:30-12:3】\n" : "【创11:30】 "));
+    await Setting.change("passage");
+    saved = plugin.data;
+    doc.querySelector(".bp-copy").click();
+    assert.ok(copied.startsWith("【创11:30-12:3】\n"));
+    doc.querySelector(".bp-pin").click();
+    long.click();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 2);
+    plugin.app.workspace.activeLeaf = {
+      getViewState: () => ({ state: { mode: "preview" } }),
+    };
+    plugin.events["layout-change"]();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
+    cross.click();
+    doc.querySelector(".bp-pin").click();
+    long.click();
+    plugin.events["file-open"]();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
     long.click();
     assert.equal(doc.querySelectorAll(".bp-body p").length, 176);
     const view = new EditorView({

@@ -13,6 +13,7 @@ export type Verse = {
   chapter: number;
   first: number;
   last: number;
+  endChapter: number;
   text: string;
 };
 const aliases = new Map<string, Book>();
@@ -82,13 +83,16 @@ function index(id: Book) {
   const cached = cache.get(id);
   if (cached) return cached;
   const chapters: Verse[][] = [];
-  const rows: [number, number, number, string][] = JSON.parse(
+  const rows: [number, number, number, string, number?][] = JSON.parse(
     data.books[id].rows,
   );
-  for (const [chapter, first, last, text] of rows) {
-    const row = { chapter, first, last, text };
-    const verses = (chapters[chapter] ??= []);
-    for (let v = first; v <= last; v++) verses[v] = row;
+  for (const [chapter, first, last, text, endChapter = chapter] of rows) {
+    const row = { chapter, first, last, text, endChapter };
+    for (let ch = chapter; ch <= endChapter; ch++) {
+      const verses = (chapters[ch] ??= []);
+      const end = ch === endChapter ? last : data.books[id].lengths[ch - 1];
+      for (let v = ch === chapter ? first : 1; v <= end; v++) verses[v] = row;
+    }
   }
   cache.set(id, chapters);
   return chapters;
@@ -110,10 +114,56 @@ export function lookup(ref: ScriptureReference) {
   return { rows: [...rows], gaps: [...gaps] };
 }
 export function label(row: Verse) {
+  if (row.chapter !== row.endChapter)
+    return (
+      row.chapter + ":" + row.first + "–" + row.endChapter + ":" + row.last
+    );
   return (
     row.chapter +
     ":" +
     row.first +
     (row.first === row.last ? "" : "–" + row.last)
   );
+}
+
+export type CopyFormat = "verse" | "passage";
+
+// Use the displayed rows as the source of truth, including merged verses.
+// Compact only consecutive rows, never gaps or a user-specified reverse order.
+export function formatCopy(
+  book: Book,
+  rows: Verse[],
+  format: CopyFormat,
+): string {
+  const short = data.books[book].short[0];
+  const cite = (s: string) => "【" + short + s + "】";
+  if (format === "verse" || rows.length < 2)
+    return rows
+      .map((row) => cite(label(row).replace("–", "-")) + " " + row.text)
+      .join("\n");
+  const parts: string[] = [];
+  let chapter = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const first = rows[i];
+    let last = first;
+    while (i + 1 < rows.length) {
+      const next = rows[i + 1];
+      const adjacent =
+        next.chapter === last.endChapter
+          ? next.first === last.last + 1
+          : next.chapter === last.endChapter + 1 &&
+            next.first === 1 &&
+            last.last === data.books[book].lengths[last.endChapter - 1];
+      if (!adjacent) break;
+      last = rows[++i];
+    }
+    let range =
+      (first.chapter === chapter ? "" : first.chapter + ":") + first.first;
+    if (first.chapter !== last.endChapter)
+      range += "-" + last.endChapter + ":" + last.last;
+    else if (first.first !== last.last) range += "-" + last.last;
+    parts.push(range);
+    chapter = last.endChapter;
+  }
+  return [cite(parts.join(",")), ...rows.map((r) => r.text)].join("\n");
 }
