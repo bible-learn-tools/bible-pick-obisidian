@@ -80,7 +80,22 @@ const fields = {
   editorInfoField: createField({ editor: {} }),
 };
 class Plugin {
-  app = { workspace: { on: () => ({}), updateOptions: () => {} } };
+  events = {};
+  app = {
+    workspace: {
+      on: (name, fn) => {
+        this.events[name] = fn;
+        return {};
+      },
+      updateOptions: () => {},
+    },
+  };
+  async loadData() {
+    return this.data;
+  }
+  async saveData(data) {
+    this.data = data;
+  }
   commands = new Map();
   addSettingTab(tab) {
     this.tab = tab;
@@ -106,7 +121,7 @@ class Plugin {
 class MarkdownRenderChild extends Plugin {}
 class Setting {
   constructor(container) {
-    container.toggle = this;
+    this.container = container;
   }
   setName() {
     return this;
@@ -114,7 +129,16 @@ class Setting {
   setDesc() {
     return this;
   }
+  addOption() {
+    return this;
+  }
+  addDropdown(callback) {
+    this.container.dropdown = this;
+    callback(this);
+    return this;
+  }
   addToggle(callback) {
+    this.container.toggle = this;
     callback(this);
     return this;
   }
@@ -139,7 +163,7 @@ const host = {
 };
 for (const name of ["language", "state", "view"])
   host["@codemirror/" + name] = require("@codemirror/" + name);
-function boot(bundle, storage = new Map(), mobile = false) {
+async function boot(bundle, storage = new Map(), mobile = false, data) {
   host.obsidian.Platform.isMobile = mobile;
   const module = { exports: {} };
   const sandbox = {
@@ -153,7 +177,8 @@ function boot(bundle, storage = new Map(), mobile = false) {
   const plugin = new module.exports.default();
   plugin.app.loadLocalStorage = (key) => storage.get(key) ?? null;
   plugin.app.saveLocalStorage = (key, value) => storage.set(key, value);
-  plugin.onload();
+  plugin.data = data;
+  await plugin.onload();
   return plugin;
 }
 function testWindow(html) {
@@ -173,7 +198,7 @@ function testWindow(html) {
     Object.defineProperty(globalThis, k, { value: w[k], configurable: true });
   return w;
 }
-test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", () => {
+test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", async () => {
   assert.equal(manifest.id, "bible-peek");
   assert.equal(manifest.isDesktopOnly, false);
   assert.equal(
@@ -189,8 +214,23 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
   const doc = w.document;
   const main = doc.querySelector("main"),
     html = main.innerHTML;
+  let saved;
+  let copied;
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: (s) => {
+        copied = s;
+      },
+    },
+  });
   for (let i = 0; i < 2; i++) {
-    const plugin = boot(bundle);
+    const plugin = await boot(bundle, new Map(), false, saved);
+    plugin.tab.containerEl = doc.createElement("div");
+    plugin.tab.display();
+    assert.equal(
+      plugin.tab.containerEl.dropdown.enabled,
+      i ? "passage" : "verse",
+    );
     const children = [];
     plugin.post(main, {
       addChild(child) {
@@ -200,6 +240,25 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     const [cross, long] = main.querySelectorAll(".bp-ref");
     cross.click();
     assert.equal(doc.querySelectorAll(".bp-body p").length, 6);
+    doc.querySelector(".bp-copy").click();
+    assert.ok(copied.startsWith(i ? "【创11:30-12:3】\n" : "【创11:30】 "));
+    await plugin.tab.containerEl.dropdown.change("passage");
+    saved = plugin.data;
+    doc.querySelector(".bp-copy").click();
+    assert.ok(copied.startsWith("【创11:30-12:3】\n"));
+    doc.querySelector(".bp-pin").click();
+    long.click();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 2);
+    plugin.app.workspace.activeLeaf = {
+      getViewState: () => ({ state: { mode: "preview" } }),
+    };
+    plugin.events["layout-change"]();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
+    cross.click();
+    doc.querySelector(".bp-pin").click();
+    long.click();
+    plugin.events["file-open"]();
+    assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
     long.click();
     assert.equal(doc.querySelectorAll(".bp-body p").length, 176);
     const view = new EditorView({
@@ -230,7 +289,7 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
   w.close();
 });
 
-test("mobile switch: refresh live editors and reading fragments, persist only for this device", () => {
+test("mobile switch: refresh live editors and reading fragments, persist only for this device", async () => {
   const bundle = Buffer.from(readArchive()[prefix + "main.js"]).toString(
     "utf8",
   );
@@ -239,7 +298,7 @@ test("mobile switch: refresh live editors and reading fragments, persist only fo
     main = doc.querySelector("main"),
     other = doc.querySelector("article");
   const device = new Map();
-  const plugin = boot(bundle, device, true);
+  const plugin = await boot(bundle, device, true);
   const children = [];
   const ctx = { addChild: (child) => children.push(child) };
   plugin.post(main, ctx);
@@ -264,8 +323,8 @@ test("mobile switch: refresh live editors and reading fragments, persist only fo
   assert.equal(marks(), 0);
   assert.equal(show(false, editor), false);
   assert.equal(device.get("bible-peek:enabled"), false);
-  const restarted = boot(bundle, device, true),
-    independent = boot(bundle, new Map(), true);
+  const restarted = await boot(bundle, device, true),
+    independent = await boot(bundle, new Map(), true);
   assert.equal(restarted.extension.length, 0);
   assert.equal(independent.extension.length, 1);
   restarted.unload();
@@ -303,5 +362,61 @@ test("mobile switch: refresh live editors and reading fragments, persist only fo
   for (const child of children) child.unload();
   assert.equal(main.innerHTML, "【创12:1】");
   assert.equal(other.innerHTML, "【来11:8】");
+  w.close();
+});
+
+test("mobile archive upgrades 0.1.2 copy settings and respects 0.2.0 local switch; shutdown clears both panels", async () => {
+  const bundle = Buffer.from(readArchive()[prefix + "main.js"]).toString(
+    "utf8",
+  );
+  const w = testWindow("<main>【创1:1-5】【约3:16】</main>");
+  const d = w.document,
+    root = d.querySelector("main");
+  const device = new Map([["bible-peek:enabled", false]]);
+  const plugin = await boot(bundle, device, true, { format: "passage" });
+  const children = [];
+  plugin.post(root, { addChild: (child) => children.push(child) });
+  plugin.tab.containerEl = d.createElement("div");
+  plugin.tab.display();
+  const { toggle, dropdown } = plugin.tab.containerEl;
+  assert.equal(toggle.enabled, false);
+  assert.equal(dropdown.enabled, "passage");
+  assert.equal(root.querySelector(".bp-ref"), null);
+  toggle.change(true);
+  const [a, b] = root.querySelectorAll(".bp-ref");
+  a.click();
+  const first = d.querySelector(".bp-mobile");
+  first.querySelector(".bp-pin").click();
+  const verses = first.querySelectorAll("p");
+  verses[0].click();
+  verses[2].click();
+  b.click();
+  assert.equal(d.querySelectorAll(".bp-mobile").length, 2);
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: (s) => {
+        copied = s;
+      },
+    },
+  });
+  first.querySelector(".bp-copy").click();
+  assert.equal(
+    copied,
+    "【创1:1,3】\n起初，神创造天地。\n神说：要有光，就有了光。",
+  );
+  await dropdown.change("verse");
+  first.querySelector(".bp-copy").click();
+  assert.equal(
+    copied,
+    "【创1:1】 起初，神创造天地。\n【创1:3】 神说：要有光，就有了光。",
+  );
+  assert.equal(plugin.data.format, "verse");
+  assert.equal(device.get("bible-peek:enabled"), true);
+  toggle.change(false);
+  assert.equal(d.querySelectorAll(".bp-popover").length, 0);
+  assert.equal(root.innerHTML, "【创1:1-5】【约3:16】");
+  plugin.unload();
+  for (const child of children) child.unload();
   w.close();
 });

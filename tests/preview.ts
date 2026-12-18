@@ -5,7 +5,9 @@ import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
 const mobile = location.search === "?mobile";
-const pop = new Popover(mobile);
+const pop = new Popover(mobile, () =>
+  document.querySelector("select")!.value === "passage" ? "passage" : "verse",
+);
 decorateReading(document.querySelector("article")!, pop);
 const view = new EditorView({
   parent: document.querySelector("main")!,
@@ -49,7 +51,9 @@ if (mobile) {
       }
       if (i === 0) view.focus();
     }
-    const title = document.querySelector(".bp-popover strong")?.textContent;
+    const title = document.querySelector(
+      ".bp-popover:not(.bp-pinned) strong",
+    )?.textContent;
     document.querySelector("output")!.textContent = title
       ? "已打开 " + title
       : view.hasFocus

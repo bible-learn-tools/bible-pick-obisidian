@@ -10,11 +10,19 @@ import { Popover } from "./popover";
 import { editorSupport } from "./editor";
 import { decorateReading } from "./reading";
 
+import type { CopyFormat } from "./scripture";
+
 const storageKey = "bible-peek:enabled";
 
 export default class BiblePeek extends Plugin {
-  onload() {
-    const popup = new Popover(Platform.isMobile);
+  async onload() {
+    const saved = await this.loadData();
+    let format: CopyFormat = saved?.format === "passage" ? "passage" : "verse";
+    const popup = new Popover(Platform.isMobile, () => format);
+    const saveFormat = async (value: string) => {
+      format = value === "passage" ? "passage" : "verse";
+      await this.saveData({ ...saved, format });
+    };
     const { extension, command, cancelTouches } = editorSupport(popup);
     let enabled = this.app.loadLocalStorage(storageKey) !== false;
     const extensions = enabled ? [extension] : [];
@@ -61,6 +69,18 @@ export default class BiblePeek extends Plugin {
             .addToggle((toggle) =>
               toggle.setValue(enabled).onChange(setEnabled),
             );
+          new Setting(this.containerEl)
+            .setName("复制经文格式")
+            .setDesc(
+              "逐节标注为每节添加出处。整段标注在首行合写出处。单节始终使用【创1:1】格式。",
+            )
+            .addDropdown((menu) =>
+              menu
+                .addOption("verse", "逐节标注")
+                .addOption("passage", "整段标注")
+                .setValue(format)
+                .onChange(saveFormat),
+            );
         }
       })(this.app, this),
     );
@@ -78,7 +98,22 @@ export default class BiblePeek extends Plugin {
       editorCheckCallback: (checking, editor) =>
         enabled && command(checking, editor),
     });
-    this.registerEvent(this.app.workspace.on("active-leaf-change", dismiss));
+    const currentMode = () =>
+      this.app.workspace.activeLeaf?.getViewState().state?.mode;
+    let mode = currentMode();
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", () => {
+        mode = currentMode();
+        dismiss();
+      }),
+    );
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => {
+        const next = currentMode();
+        if (next !== mode) dismiss();
+        mode = next;
+      }),
+    );
     this.registerEvent(this.app.workspace.on("file-open", dismiss));
     this.register(() => {
       enabled = false;

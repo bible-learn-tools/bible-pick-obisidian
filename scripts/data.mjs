@@ -4,114 +4,139 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 const sha = (raw) => createHash("sha256").update(raw).digest("hex");
-const files = {};
-function unpack(format, suffix, digest, count) {
-  const f = "cmn-cu89s_" + format + ".zip";
-  const path = "data/" + f;
-  const raw = readFileSync(path);
-  assert.equal(sha(raw), digest, f + " checksum mismatch");
-  files[f] = { url: "https://ebible.org/Scriptures/" + f, sha256: digest };
-  const entries = unzipSync(raw, {
-    filter: ({ name }) => name.endsWith(suffix),
-  });
-  assert.equal(
-    Object.keys(entries).length,
-    count,
-    f + " unexpected file count",
-  );
-  return Buffer.concat(Object.values(entries)).toString("utf8");
-}
-const xml = unpack(
-  "vpl",
-  "_vpl.xml",
-  "cc7b6514be85e485014a42b3b1756555c99066a86044a57ae66e6494b22f0d67",
-  1,
-);
-const usfm = unpack(
-  "usfm",
-  ".usfm",
-  "569bca1d5e5b33142b63d2856ba4a9f53c8087c66c1f53f9e4ed8f44630555f9",
-  66,
-);
-const books = {},
-  keys = new Set(),
-  aliases = new Set();
+const file = "cuv-v1.0.0.zip";
+const raw = readFileSync("data/" + file);
+const digest =
+  "db9a21b71fedfa807b33a6a0392805c23f57a99771fa9a9f71e99851e7127066";
+assert.equal(sha(raw), digest, "CUV archive checksum mismatch");
+const root = "bible-cuv-dataset-1.0.0/";
+const archive = unzipSync(raw, {
+  filter: ({ name }) =>
+    name.includes("/data/books/") ||
+    /\/(MANIFEST.json|DEVIATIONS.md|DATASET-LICENSE.md)$/.test(name),
+});
+const read = (name) => Buffer.from(archive[root + name]).toString("utf8");
+const manifest = JSON.parse(read("MANIFEST.json"));
+assert.equal(manifest.version, "1.0.0");
 const ids = readFileSync("data/aliases.txt", "utf8")
   .trim()
   .split(/\r?\n/)
   .map((s) => s.split(" "));
-for (const [id, ...short] of ids) {
-  const part = usfm.split("\\id " + id + " ")[1].split("\\id ")[0];
-  const name = part.match(/\\toc1 (.+)/)[1].trim();
+const books = {},
+  aliases = new Set(),
+  omitted = [];
+let chapters = 0,
+  verses = 0,
+  rows = 0,
+  merged = 0;
+assert.equal(manifest.books.length, ids.length);
+
+for (const [index, [id, ...short]] of ids.entries()) {
+  const meta = manifest.books[index];
+  const code = id === "MRK" ? "MAR" : id;
+  assert.equal(meta.book_code, code);
+  const name = meta.book;
   for (const alias of [name, ...short]) {
     assert.ok(!aliases.has(alias), alias);
     aliases.add(alias);
   }
-  books[id] = { name, short, lengths: [], rows: [] };
-  let ch;
-  for (const [, tag, num] of part.matchAll(/\\(c|v) (\d+(?:-\d+)?)/g)) {
-    if (tag === "c") ch = num;
-    else keys.add([id, ch, num].join(" "));
+  const contents = read("data/books/" + code + ".jsonl");
+  assert.equal(sha(contents), meta.sha256, code);
+  const records = contents
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(records.length, meta.verses);
+  const lengths = [],
+    list = [];
+  let inNote = false;
+  for (const record of records) {
+    const { chapter: ch, verse: v } = record;
+    assert.equal(record.book_code, code);
+    assert.equal(record.book, name);
+    if (ch === lengths.length + 1) lengths.push(0);
+    assert.equal(ch, lengths.length);
+    assert.equal(v, ++lengths[ch - 1]);
+    verses++;
+    let text = record.text;
+    // Cross-verse manuscript notes enclose a whole verse, e.g. John 5:3–4.
+    if (inNote) {
+      assert.ok(text.endsWith("）"));
+      omitted.push(id + " " + ch + ":" + v);
+      inNote = false;
+      continue;
+    }
+    if (/（有古卷在此有[^）]*$/.test(text)) {
+      text = text.split("（有古卷在此有")[0];
+      inNote = true;
+    }
+    if (text === "并于上节。") {
+      // In this dataset John 7:53 is physically attached to 8:1, not 7:52.
+      if (id === "JHN" && ch === 7 && v === 53) continue;
+      const last = list.at(-1);
+      assert.equal(last[0], ch);
+      assert.equal(last[2], v - 1);
+      last[2] = v;
+      continue;
+    }
+    // Remove explicit annotations and Psalm headings, keeping narrative parentheses.
+    text = text.replace(
+      /【[^】]*】|\[[^\]]*\]|（(?:或作|原文|有古卷)[^（）]*）/gu,
+      "",
+    );
+    if (id === "PSA" && v === 1)
+      text = text.replace(/^（(?:[^（）]|（[^（）]*）)*）/u, "");
+    assert.ok(text.trim());
+    if (id === "JHN" && ch === 8 && v === 1) {
+      assert.equal(text, "于是各人都回家去了；耶稣却往橄榄山去，");
+      list.push([7, 53, 1, text, 8]);
+    } else list.push([ch, v, v, text]);
   }
+  assert.equal(inNote, false);
+  assert.equal(lengths.length, meta.chapters);
+  chapters += lengths.length;
+  rows += list.length;
+  merged += list.filter(([ch, a, z, t, end]) => a !== z || end).length;
+  books[id] = { name, short, lengths, rows: JSON.stringify(list) };
 }
-let chapters = 0,
-  rows = 0,
-  merged = 0,
-  verses = 0;
-const omitted = [];
-// This pinned VPL XML has no nested tags, entities or alternate attribute layouts.
-for (const [, id, chapter, v, end, raw] of xml.matchAll(
-  /<v b="(\w+)" c="(\d+)" v="(\d+)(?:-(\d+))?">([^<&]+)<\/v>/g,
-)) {
-  const key = [id, chapter, end ? v + "-" + end : v].join(" ");
-  assert.ok(keys.delete(key), key);
-  const book = books[id],
-    first = +v,
-    last = +(end || v),
-    ch = +chapter;
-  if (!book.lengths[ch - 1]) {
-    assert.equal(ch, book.lengths.length + 1);
-    book.lengths.push(0);
-    chapters++;
-  }
-  const prev = book.lengths[ch - 1];
-  assert.ok(first > prev && last >= first);
-  for (let i = prev + 1; i < first; i++) omitted.push(id + " " + ch + ":" + i);
-  book.lengths[ch - 1] = last;
-  const text = raw.replace(/ +$/, "");
-  assert.ok(text.trim());
-  book.rows.push([ch, first, last, text]);
-  rows++;
-  if (end) merged++;
-  verses += last - first + 1;
-}
-assert.equal(keys.size, 0);
 assert.deepEqual(
-  [ids.length, chapters, rows, merged, verses, omitted.length],
-  [66, 1189, 31021, 70, 31092, 11],
+  [ids.length, chapters, verses, rows, merged, omitted.length],
+  [66, 1189, 31103, 31021, 70, 11],
 );
-for (const book of Object.values(books)) book.rows = JSON.stringify(book.rows);
 const packed = JSON.stringify({ books, omitted });
 const indexDigest = sha(packed);
 assert.equal(
   indexDigest,
-  "0abb63fbe63243ab5c4cb1e94d6a51de4f9bcdaeb2f9096bf542520e2e8ec3e4",
-  "Bible index differs from the pinned edition",
+  "1e5e6cf7899d54902d267b1dcb125747d9ddca75d3de5f7d5e098d69869399a6",
+  "Unexpected CUV index",
 );
 writeFileSync("data/bible.json", packed);
 const info = {
-  edition: "简体新标点和合本 · 神版",
-  source: "https://ebible.org/bible/details.php?id=cmn-cu89s",
-  license: "Public Domain",
-  sourceDate: "2026-11-10",
-  files,
+  edition: "简体和合本 · 神版（通行电子版）",
+  source: "https://github.com/Ezra-Zhao/bible-cuv-dataset/tree/v1.0.0",
+  sourceDate: "2026-10-30",
+  attribution:
+    "Ezra-Zhao · bible-cuv-dataset v1.0.0（1919 年和合本译文 · 圣经公会电子本字形）",
+  license: "CC BY 4.0 (dataset)",
+  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+  upstream: manifest.source_lock,
+  changes:
+    "使用简体 text 字段，省略方括号译注、明显的或作、原文、古卷夹注及诗篇题注。按底本合写节次，约 7:53 与 8:1 合写。MAR 对应 MRK。",
+  files: {
+    [file]: {
+      url: "https://codeload.github.com/Ezra-Zhao/bible-cuv-dataset/zip/refs/tags/v1.0.0",
+      sha256: digest,
+    },
+  },
   books: ids.length,
   chapters,
   rows,
   merged,
-  verses,
+  verses: verses - omitted.length,
   omitted,
   sha256: indexDigest,
+  datasetLicense: read("DATASET-LICENSE.md"),
+  deviations: read("DEVIATIONS.md"),
 };
 writeFileSync("data/source.json", JSON.stringify(info, null, 2) + "\n");
 console.log(
@@ -120,6 +145,6 @@ console.log(
   "books,",
   chapters,
   "chapters,",
-  rows,
-  "VPL rows against USFM",
+  verses,
+  "source records",
 );

@@ -13,7 +13,7 @@ import {
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
-import { parse, references, label, lookup } from "../src/scripture";
+import { parse, references, label, lookup, formatCopy } from "../src/scripture";
 import { books } from "../data/bible.json";
 const ref = (s: string) => parse("【" + s + "】")!;
 const labels = (s: string) => lookup(ref(s)).rows.map(label);
@@ -22,11 +22,19 @@ test("66 books, every full name, alias and every indexed verse", () => {
   let verses = 0;
   for (const [id, b] of Object.entries(books)) {
     for (const a of [b.name, ...b.short]) assert.equal(ref(a + "1:1").book, id);
-    for (const [ch, a, z, txt] of JSON.parse(b.rows)) {
-      for (let v = a; v <= z; v++) {
-        const hit = lookup(ref(b.short[0] + ch + ":" + v)).rows;
-        assert.deepEqual(hit, [{ chapter: ch, first: a, last: z, text: txt }]);
-        verses++;
+    for (const [ch, a, z, txt, endChapter = ch] of JSON.parse(b.rows)) {
+      for (let c = ch; c <= endChapter; c++) {
+        for (
+          let v = c === ch ? a : 1;
+          v <= (c === endChapter ? z : b.lengths[c - 1]);
+          v++
+        ) {
+          const hit = lookup(ref(b.short[0] + c + ":" + v)).rows;
+          assert.deepEqual(hit, [
+            { chapter: ch, first: a, last: z, text: txt, endChapter },
+          ]);
+          verses++;
+        }
       }
     }
   }
@@ -37,7 +45,7 @@ test("aliases, punctuation, verse order and mixed ranges", () => {
     assert.equal(ref(s).title, "创世记 12:1");
     assert.equal(
       lookup(ref(s)).rows[0].text,
-      "耶和华对亚伯兰说：「你要离开本地、本族、父家，往我所要指示你的地去。",
+      "耶和华对亚伯兰说：你要离开本地、本族、父家，往我所要指示你的地去。",
     );
   }
   assert.equal(ref("约壹1:9").book, "1JN");
@@ -133,13 +141,13 @@ test("reading DOM, exclusions, switching, clipboard, Escape, outside, cleanup", 
   refs[0].click();
   refs[1].click();
   assert.equal(d.querySelectorAll(".bp-popover").length, 1);
-  assert.ok(box().textContent.includes("亚伯拉罕因着信"));
+  assert.ok(box().textContent.includes("亚伯拉罕因著信"));
   let copied = "";
   Object.defineProperty(w.navigator, "clipboard", {
     value: { writeText: (s: string) => (copied = s) },
   });
   box().querySelector("button").click();
-  assert.match(copied, /希伯来书 11:8.*\n11:8 亚伯拉罕/);
+  assert.match(copied, /^【来11:8】 亚伯拉罕/);
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
   assert.ok(!box());
   refs[0].dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" }));
@@ -428,4 +436,353 @@ test("installed bundle uses only host modules and no network or vault writes", (
   assert.doesNotMatch(js, /\bfetch\(|XMLHttpRequest|\.vault\.|\.adapter\./);
   for (const m of js.matchAll(/require\("([^"]+)"\)/g))
     assert.match(m[1], /^(obsidian|@codemirror\/(state|language|view))$/);
+});
+
+test("CUV text and punctuation, annotations, merged rows, and exact paste-back", () => {
+  const all = lookup(ref("创1:1-5")).rows;
+  assert.equal(all[0].text, "起初，神创造天地。");
+  assert.equal(all[2].text, "神说：要有光，就有了光。");
+  assert.equal(
+    formatCopy("GEN", [all[0], all[2]], "verse"),
+    "【创1:1】 起初，神创造天地。\n【创1:3】 神说：要有光，就有了光。",
+  );
+  assert.equal(
+    formatCopy("GEN", [all[0], all[2]], "passage"),
+    "【创1:1,3】\n起初，神创造天地。\n神说：要有光，就有了光。",
+  );
+  assert.equal(labels("约7:53-8:1").length, 1);
+  assert.deepEqual(labels("约7:53"), ["7:53–8:1"]);
+  assert.deepEqual(labels("约8:1"), labels("约7:53"));
+  assert.doesNotMatch(lookup(ref("太18:10")).rows[0].text, /有古卷/);
+  assert.equal(ref("太18:11"), null);
+  assert.equal(ref("启12:18"), null);
+  for (const [source, expected] of [
+    ["创世记 1：1", "【创1:1】"],
+    ["约翰一书1:9", "【约壹1:9】"],
+    ["路1:2", "【路1:1-2】"],
+    ["创11:32-12:2", "【创11:32-12:2】"],
+    ["创1:1-2,2,4", "【创1:1-2,4】"],
+    ["创1:5,2,3", "【创1:5,2-3】"],
+    ["约7:52-8:2", "【约7:52-8:2】"],
+    ["约5:3-5", "【约5:3,5】"],
+    ["诗8:7", "【诗8:6-8】"],
+  ]) {
+    const passage = ref(source),
+      rows = lookup(passage).rows;
+    for (const format of ["verse", "passage"] as const) {
+      const pasted = formatCopy(passage.book, rows, format);
+      if (format === "passage") assert.ok(pasted.startsWith(expected), pasted);
+      assert.deepEqual(
+        [...references(pasted)].flatMap((hit) => lookup(hit.ref).rows),
+        rows,
+      );
+      assert.doesNotMatch(pasted, /新标点|并于上节/);
+    }
+  }
+});
+
+test("pin swap preserves both selections, scrolling and independent copy, third reference replaces only temporary", async () => {
+  const w = page(),
+    d = w.document,
+    main = d.querySelector("main")!;
+  let format: "verse" | "passage" = "verse",
+    copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: (s: string) => {
+        copied = s;
+      },
+    },
+  });
+  const pop = new Popover(false, () => format);
+  main.textContent = "【创1:1-5】【来11:8】【约3:16】";
+  const cleanup = decorateReading(main, pop)!;
+  const [gen, heb, john] = main.querySelectorAll(".bp-ref");
+  const dialogs = () => d.querySelectorAll(".bp-popover");
+  const press = (el: HTMLElement) => {
+    el.dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
+    el.click();
+  };
+  press(gen);
+  const a = dialogs()[0],
+    rows = a.querySelectorAll("p");
+  press(rows[2]);
+  press(rows[0]);
+  assert.equal(a.querySelector(".bp-copy").textContent, "复制所选（2）");
+  press(a.querySelector(".bp-pin"));
+  a.querySelector(".bp-body").scrollTop = 42;
+  press(gen);
+  main.dispatchEvent(new w.Event("scroll"));
+  assert.ok(a.isConnected);
+  press(heb);
+  const b = dialogs()[1];
+  press(b.querySelector("p"));
+  press(b.querySelector(".bp-copy"));
+  assert.match(copied, /^【来11:8】 /);
+  press(a.querySelector(".bp-copy"));
+  assert.equal(
+    copied,
+    "【创1:1】 起初，神创造天地。\n【创1:3】 神说：要有光，就有了光。",
+  );
+  format = "passage";
+  press(b.querySelector(".bp-pin"));
+  assert.equal(dialogs().length, 2);
+  assert.equal(
+    a.querySelector(".bp-pin").getAttribute("aria-pressed"),
+    "false",
+  );
+  assert.equal(b.querySelector(".bp-pin").getAttribute("aria-pressed"), "true");
+  assert.equal(a.querySelector(".bp-body").scrollTop, 42);
+  press(a.querySelector(".bp-copy"));
+  assert.ok(copied.startsWith("【创1:1,3】\n"));
+  press(rows[0]);
+  rows[2].dispatchEvent(new w.KeyboardEvent("keydown", { key: " " }));
+  assert.equal(a.querySelector(".bp-copy").textContent, "复制全部");
+  press(john);
+  assert.equal(dialogs().length, 2);
+  assert.ok(!a.isConnected && b.isConnected);
+  assert.equal(b.querySelector("p").getAttribute("aria-checked"), "true");
+  assert.equal(
+    dialogs()[1].querySelector("strong").textContent,
+    "约翰福音 3:16",
+  );
+  d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(dialogs().length, 1);
+  assert.ok(b.isConnected);
+  d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(dialogs().length, 0);
+  press(gen);
+  assert.equal(
+    dialogs()[0].querySelector(".bp-pin").getAttribute("aria-pressed"),
+    "false",
+  );
+  cleanup();
+  w.close();
+});
+
+test("drag selection remains native, clipboard rejection, unpin and reading view recycling", async () => {
+  const w = page(),
+    d = w.document,
+    main = d.querySelector("main")!;
+  const pop = new Popover();
+  main.textContent = "【诗119:1-176】";
+  const cleanup = decorateReading(main, pop)!;
+  main.querySelector(".bp-ref").click();
+  const box = d.querySelector(".bp-popover"),
+    p = box.querySelector("p");
+  const range = d.createRange();
+  range.selectNodeContents(p);
+  d.getSelection().addRange(range);
+  p.click();
+  assert.equal(p.getAttribute("aria-checked"), "false");
+  d.getSelection().removeAllRanges();
+  box.querySelector(".bp-copy").click();
+  await Promise.resolve();
+  assert.equal(box.querySelector(".bp-copy").textContent, "请手动复制");
+  box.querySelector(".bp-pin").click();
+  cleanup();
+  assert.ok(box.isConnected);
+  box.querySelector(".bp-pin").click();
+  assert.ok(box.isConnected);
+  main.dispatchEvent(new w.Event("scroll"));
+  assert.ok(!box.isConnected);
+  w.close();
+});
+
+test("CodeMirror pin survives a deleted reference, editing and scroll, but not editor destruction", () => {
+  const w = page(),
+    d = w.document,
+    main = d.querySelector("main")!;
+  const pop = new Popover(),
+    { extension, command } = editorSupport(pop);
+  const v = new EditorView({
+    parent: main,
+    doc: "【创1:1-5】和【来11:8】",
+    extensions: [editorInfoField, editorLivePreviewField, extension],
+  });
+  command(false, fakeEditor);
+  const pinned = d.querySelector(".bp-popover");
+  pinned.querySelector(".bp-pin").click();
+  pinned.querySelector("p").click();
+  v.dispatch({
+    changes: {
+      from: 0,
+      to: v.state.doc.toString().indexOf("【来"),
+      insert: "中文输入",
+    },
+  });
+  v.scrollDOM.dispatchEvent(new w.Event("scroll"));
+  assert.ok(pinned.isConnected);
+  v.dispatch({ selection: { anchor: 4 } });
+  assert.ok(command(false, fakeEditor));
+  assert.equal(d.querySelectorAll(".bp-popover").length, 2);
+  v.dispatch({ changes: { from: 0, insert: "继续编辑" } });
+  assert.equal(d.querySelectorAll(".bp-popover").length, 1);
+  assert.equal(pinned.querySelector("p").getAttribute("aria-checked"), "true");
+  v.destroy();
+  assert.equal(d.querySelectorAll(".bp-popover").length, 0);
+  w.close();
+});
+
+test("two long panels stack on narrow screens and stay inside the resized viewport", () => {
+  const w = page(),
+    d = w.document,
+    main = d.querySelector("main")!,
+    pop = new Popover();
+  main.textContent = "【诗119:1-176】【创1:1-31】";
+  const cleanup = decorateReading(main, pop)!;
+  const [a, b] = main.querySelectorAll(".bp-ref");
+  Object.defineProperties(w.HTMLElement.prototype, {
+    offsetWidth: {
+      get() {
+        return parseFloat(this.style.width) || Math.min(430, w.innerWidth - 20);
+      },
+    },
+    offsetHeight: {
+      get() {
+        return parseFloat(this.style.maxHeight) || 0;
+      },
+    },
+  });
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("bp-ref"))
+      return new w.DOMRect(50, 130, 90, 18);
+    return new w.DOMRect(
+      parseFloat(this.style.left) || 0,
+      parseFloat(this.style.top) || 0,
+      this.offsetWidth,
+      this.offsetHeight,
+    );
+  };
+  w.innerWidth = 450;
+  w.innerHeight = 600;
+  a.click();
+  d.querySelector(".bp-pin").click();
+  b.click();
+  for (const [width, height] of [
+    [450, 600],
+    [360, 420],
+    [1200, 700],
+  ]) {
+    w.innerWidth = width;
+    w.innerHeight = height;
+    w.dispatchEvent(new w.Event("resize"));
+    const [left, right] = [...d.querySelectorAll(".bp-popover")].map((p) =>
+      p.getBoundingClientRect(),
+    );
+    assert.ok(
+      left.right <= right.left ||
+        right.right <= left.left ||
+        left.bottom <= right.top ||
+        right.bottom <= left.top,
+    );
+    for (const r of [left, right])
+      assert.ok(r.x >= 0 && r.y >= 0 && r.right <= width && r.bottom <= height);
+  }
+  pop.close();
+  cleanup();
+  w.close();
+});
+
+test("mobile comparison: double tap, swap, replace, Escape and close never reopen the keyboard", () => {
+  const { w, doc, view, refs, close } = mobileEditor();
+  const open = (index: number, at: number) => {
+    tap(refs()[index], at);
+    view.focus();
+    assert.equal(tap(refs()[index], at + 120), true);
+    assert.equal(view.hasFocus, false);
+  };
+  open(0, 1000);
+  const first = doc.querySelector(".bp-popover")!;
+  first.querySelector("p")!.click();
+  first.querySelector<HTMLButtonElement>(".bp-pin")!.click();
+  open(1, 1800);
+  const second = doc.querySelector(".bp-popover:not(.bp-pinned)")!;
+  second.querySelector<HTMLButtonElement>(".bp-pin")!.click();
+  assert.equal(first.querySelector("p")!.getAttribute("aria-checked"), "true");
+  assert.ok(second.classList.contains("bp-pinned"));
+  open(2, 2500);
+  assert.ok(!first.isConnected && second.isConnected);
+  assert.equal(doc.querySelectorAll(".bp-popover").length, 2);
+  doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(doc.querySelectorAll(".bp-popover").length, 1);
+  assert.equal(view.hasFocus, false);
+  second.querySelector<HTMLButtonElement>(".bp-close")!.click();
+  assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
+  assert.equal(view.hasFocus, false);
+  close();
+});
+
+test("mobile sheets: keep selected CUV text and order through pin exchange, keyboard resize and split view", () => {
+  const w = page(),
+    d = w.document,
+    pane = d.querySelector("main")!;
+  pane.className = "workspace-leaf-content";
+  let width = 390;
+  pane.getBoundingClientRect = () => new w.DOMRect(40, 20, width, 710);
+  const vp = Object.assign(new w.EventTarget(), {
+    offsetLeft: 15,
+    offsetTop: 15,
+    width: 900,
+    height: 510,
+  });
+  Object.defineProperty(w, "visualViewport", { value: vp });
+  Object.defineProperty(w.HTMLElement.prototype, "offsetHeight", {
+    get() {
+      return Math.min(parseFloat(this.style.maxHeight) || 200, 200);
+    },
+  });
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: (s: string) => {
+        copied = s;
+      },
+    },
+  });
+  pane.textContent = "【创1:1-5】【来11:8】";
+  const popup = new Popover(true, () => "passage");
+  const undo = decorateReading(pane, popup)!;
+  const [a, b] = pane.querySelectorAll<HTMLElement>(".bp-ref");
+  a.click();
+  const first = d.querySelector<HTMLElement>(".bp-sheet")!;
+  first.querySelectorAll("p")[2].click();
+  first.querySelectorAll("p")[0].click();
+  first.querySelector<HTMLButtonElement>(".bp-pin")!.click();
+  b.click();
+  const second = d.querySelector<HTMLElement>(".bp-upper")!;
+  const top = () => [first.style.top, second.style.top];
+  const before = top();
+  second.querySelector<HTMLButtonElement>(".bp-pin")!.click();
+  pane.dispatchEvent(new w.Event("scroll"));
+  assert.deepEqual(top(), before);
+  vp.height = 325;
+  vp.dispatchEvent(new w.Event("resize"));
+  assert.equal(parseFloat(first.style.top) + first.offsetHeight, 340);
+  assert.ok(parseFloat(second.style.top) >= 20);
+  assert.ok(
+    parseFloat(second.style.top) + second.offsetHeight <=
+      parseFloat(first.style.top),
+  );
+  assert.equal(second.style.left, "40px");
+  width = 670;
+  w.dispatchEvent(new w.Event("resize"));
+  assert.equal(d.querySelectorAll(".bp-sheet").length, 0);
+  width = 390;
+  w.dispatchEvent(new w.Event("resize"));
+  assert.equal(d.querySelectorAll(".bp-sheet").length, 2);
+  assert.ok(second.classList.contains("bp-upper"));
+  first.querySelector<HTMLButtonElement>(".bp-copy")!.click();
+  assert.equal(
+    copied,
+    "【创1:1,3】\n起初，神创造天地。\n神说：要有光，就有了光。",
+  );
+  first.querySelector<HTMLButtonElement>(".bp-close")!.click();
+  assert.ok(!second.classList.contains("bp-upper"));
+  assert.equal(parseFloat(second.style.top) + second.offsetHeight, 340);
+  width = 0;
+  w.dispatchEvent(new w.Event("resize"));
+  assert.equal(d.querySelectorAll(".bp-popover").length, 0);
+  undo();
+  w.close();
 });

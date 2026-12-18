@@ -86,7 +86,7 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
   if (anchors.length)
     return () => {
       for (const a of anchors) {
-        popup.close(a);
+        popup.dismiss(a);
         a.onclick = null;
         a.onkeydown = null;
         a.ontouchstart = a.ontouchmove = a.ontouchcancel = a.ontouchend = null;

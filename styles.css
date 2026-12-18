@@ -89,6 +89,61 @@
   font: 500 0.78em var(--font-interface);
   font-variant-numeric: tabular-nums;
 }
+.bp-popover .bp-pin {
+  color: var(--text-muted);
+  padding: 0 6px;
+  background: transparent;
+  box-shadow: none;
+}
+.bp-popover .bp-pin svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+  transform: rotate(32deg);
+}
+.bp-popover .bp-pin[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.bp-popover .bp-pin[aria-pressed="true"] svg {
+  transform: none;
+  fill: currentColor;
+}
+.bp-popover.bp-pinned {
+  border-color: var(--text-accent);
+}
+.bp-popover .bp-body p {
+  cursor: pointer;
+  border-radius: 5px;
+  margin-inline: -7px;
+  padding: 3px 7px;
+}
+.bp-popover .bp-body p:hover {
+  background: var(--background-modifier-hover);
+}
+.bp-popover .bp-body p[aria-checked="true"] {
+  background: color-mix(in srgb, var(--text-accent) 13%, transparent);
+  box-shadow: inset 3px 0 var(--text-accent);
+}
+.bp-popover :focus-visible {
+  outline: 2px solid var(--text-accent);
+}
+@media (max-width: 390px) {
+  .bp-popover header {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .bp-popover header div {
+    min-width: 90px;
+  }
+}
+
 .bp-popover.bp-mobile {
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -109,4 +164,36 @@
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;
+}
+
+.bp-mobile.bp-sheet {
+  container-type: inline-size;
+}
+.bp-mobile.bp-sheet.bp-upper {
+  padding-bottom: 0;
+  border-radius: var(--radius-l, 12px);
+}
+.bp-mobile .bp-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bp-mobile .bp-body p {
+  min-height: 36px;
+}
+@container (max-width: 365px) {
+  .bp-sheet header {
+    gap: 4px;
+    padding: 6px 8px;
+    flex-wrap: wrap;
+  }
+  .bp-sheet header div {
+    min-width: 0;
+  }
+  .bp-sheet .bp-copy {
+    padding-inline: 6px;
+  }
+  .bp-sheet strong {
+    font-size: 14px;
+  }
 }
