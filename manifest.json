@@ -1,9 +1,9 @@
 {
   "id": "bible-peek",
   "name": "经文速览 Bible Peek",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "minAppVersion": "1.12.0",
-  "description": "点击【创12:1】等经文引用，离线查阅简体新标点和合本。",
+  "description": "离线查阅简体新标点和合本。手机和平板阅读时轻点引用，实时预览未编辑时双击查经。",
   "author": "Wythe",
-  "isDesktopOnly": true
+  "isDesktopOnly": false
 }

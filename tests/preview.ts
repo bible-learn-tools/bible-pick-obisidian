@@ -4,9 +4,10 @@ import { editorInfoField, editorLivePreviewField } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
-const pop = new Popover();
+const mobile = location.search === "?mobile";
+const pop = new Popover(mobile);
 decorateReading(document.querySelector("article")!, pop);
-new EditorView({
+const view = new EditorView({
   parent: document.querySelector("main")!,
   extensions: [
     markdown(),
@@ -17,5 +18,45 @@ new EditorView({
   ],
   doc: "神让亚伯兰离开什么？【创12:1】 对照【来11:8】\n跨章【创11:30-12:3】 和长篇【诗119:1-176】\n不命中【创12:21】与 `【约3:16】`。",
 });
-document.querySelector("button")!.onclick = () =>
-  document.body.classList.toggle("dark");
+const button = (id: string) =>
+  document.querySelector<HTMLButtonElement>("#" + id)!;
+button("theme").onclick = () => document.body.classList.toggle("dark");
+button("mode").textContent = mobile ? "切换到桌面端" : "切换到移动端";
+button("mode").onclick = () => (location.search = mobile ? "" : "?mobile");
+if (mobile) {
+  const pane = document.querySelector(".workspace-leaf-content")!;
+  pane.classList.add("narrow");
+  button("width").hidden = false;
+  button("width").onclick = () => {
+    const narrow = pane.classList.toggle("narrow");
+    button("width").textContent = narrow ? "切换到宽屏" : "切换到窄屏";
+  };
+  document.querySelector<HTMLElement>("#simulation")!.hidden = false;
+  // Run through the real touch handlers with a native focus change between taps.
+  function simulate(index: number, editing: boolean) {
+    if (editing) view.focus();
+    const anchor = view.dom.querySelectorAll<HTMLElement>(".bp-ref")[index];
+    const { left, top } = anchor.getBoundingClientRect();
+    const finger = { clientX: left + 2, clientY: top + 2 };
+    for (let i = 0; i < 2; i++) {
+      for (const type of ["touchstart", "touchend"]) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.assign(event, {
+          touches: type === "touchstart" ? [finger] : [],
+          changedTouches: [finger],
+        });
+        anchor.dispatchEvent(event);
+      }
+      if (i === 0) view.focus();
+    }
+    const title = document.querySelector(".bp-popover strong")?.textContent;
+    document.querySelector("output")!.textContent = title
+      ? "已打开 " + title
+      : view.hasFocus
+        ? "编辑器保留焦点，未弹窗"
+        : "未弹窗";
+  }
+  button("lookup").onclick = () => simulate(0, false);
+  button("next").onclick = () => simulate(1, false);
+  button("editing").onclick = () => simulate(0, true);
+}

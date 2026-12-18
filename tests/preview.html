@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh"><meta charset="utf-8"><title>Bible Peek · 浏览器组件测试</title>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Bible Peek · 浏览器组件测试</title>
 <link rel="stylesheet" href="styles.css">
 <style>
 body {--text-normal:#242329;--background-primary:#fff;--text-accent:#744cc4;--text-muted:#69656e;--background-modifier-border:#dedbe4;--background-modifier-hover:#85808b22;--font-text:system-ui;--font-interface:system-ui;
@@ -8,11 +8,22 @@ body.dark {--text-normal:#edebef;--background-primary:#242327;--text-accent:#bf9
 button {font:inherit;background:var(--background-primary);color:inherit;border-radius:6px;border:1px solid var(--background-modifier-border);padding:5px 10px}
 h2{font-size:18px;margin:1.8em 0 .6em} .cm-content{font:16px/2 system-ui;caret-color:var(--text-normal)}
 .cm-editor {border:1px solid var(--background-modifier-border);padding:12px}
+.workspace-leaf-content {min-height:calc(100dvh - 8vw);margin:auto}
+.narrow {max-width:390px}
+nav {display:flex;flex-wrap:wrap;gap:6px}
+output {font-size:14px;color:var(--text-muted)}
 </style>
-<button>切换明暗主题</button>
+<nav><button id="theme">切换明暗主题</button><button id="mode">切换到移动端</button><button id="width" hidden>切换到宽屏</button></nav>
+<div class="workspace-leaf-content">
 <h2>阅读视图</h2>
 <article class="markdown-rendered">神让亚伯兰离开什么？【创12:1】 对照【来11:8】<br>跨章【创11:30-12:3】 和长篇【诗119:1-176】</article>
 <h2>CodeMirror 实时预览</h2>
 <main></main>
+<div id="simulation" hidden>
+  <p>模拟触摸（不模拟系统键盘）</p>
+  <nav><button id="lookup">双击创 12:1</button><button id="next">双击来 11:8</button><button id="editing">编辑中双击</button></nav>
+  <output aria-live="polite"></output>
+</div>
+</div>
 <script src="preview.js"></script>
 </html>

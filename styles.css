@@ -89,3 +89,24 @@
   font: 500 0.78em var(--font-interface);
   font-variant-numeric: tabular-nums;
 }
+.bp-popover.bp-mobile {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.bp-popover.bp-sheet {
+  border-radius: var(--radius-l, 12px) var(--radius-l, 12px) 0 0;
+}
+.bp-mobile header {
+  gap: 6px;
+  padding: 8px 10px 8px 14px;
+}
+.bp-mobile header button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.bp-mobile .bp-body {
+  min-height: 0;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}

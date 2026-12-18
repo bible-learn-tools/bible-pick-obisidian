@@ -23,9 +23,47 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
       a.setAttribute("aria-haspopup", "dialog");
       a.tabIndex = 0;
       a.textContent = ref.raw;
+      // Use only the native click to open. Reject clicks following a cancelled touch.
+      let rejected = false;
+      if (popup.mobile) {
+        let start = 0,
+          x = 0,
+          y = 0;
+        a.ontouchstart = (e) => {
+          start = e.timeStamp;
+          rejected = e.touches.length !== 1;
+          if (!rejected) {
+            x = e.touches[0].clientX;
+            y = e.touches[0].clientY;
+          }
+        };
+        a.ontouchmove = (e) => {
+          if (
+            e.touches.length !== 1 ||
+            Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 10
+          )
+            rejected = true;
+        };
+        a.ontouchcancel = a.oncontextmenu = () => {
+          rejected = true;
+        };
+        a.ontouchend = (e) => {
+          if (e.timeStamp - start > 400) rejected = true;
+        };
+        a.onpointerdown = (e) => {
+          if (e.pointerType !== "touch") rejected = false;
+        };
+      }
       a.onclick = (event) => {
+        if (rejected && event.detail !== 0) return;
         const sel = doc.getSelection();
-        if (sel && !sel.isCollapsed && sel.containsNode(a, true)) return;
+        if (
+          sel &&
+          !sel.isCollapsed &&
+          sel.rangeCount &&
+          sel.getRangeAt(0).intersectsNode(a)
+        )
+          return;
         event.stopPropagation();
         popup.show(a, ref);
       };
@@ -51,6 +89,8 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
         popup.close(a);
         a.onclick = null;
         a.onkeydown = null;
+        a.ontouchstart = a.ontouchmove = a.ontouchcancel = a.ontouchend = null;
+        a.oncontextmenu = a.onpointerdown = null;
         a.replaceWith(a.textContent ?? "");
       }
     };

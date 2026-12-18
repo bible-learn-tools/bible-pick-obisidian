@@ -9,6 +9,7 @@ import {
 } from "@codemirror/view";
 import { parse, references } from "./scripture";
 import type { Popover } from "./popover";
+import { doubleTap } from "./gestures";
 
 function live(view: EditorView) {
   return !!view.state.field(editorLivePreviewField, false);
@@ -78,19 +79,42 @@ function anchorFor(event: MouseEvent) {
 }
 export function editorSupport(popup: Popover) {
   const views = new Set<EditorView>();
+  const gestures = new Set<ReturnType<typeof doubleTap>>();
   const extension = ViewPlugin.fromClass(
     class {
       decorations;
+      taps?: ReturnType<typeof doubleTap>;
       down?: { x: number; y: number };
       constructor(readonly view: EditorView) {
         views.add(view);
         this.decorations = marks(view);
+        if (popup.mobile) {
+          this.taps = doubleTap(
+            view.contentDOM,
+            () => view.hasFocus,
+            () =>
+              !live(view) ||
+              view.compositionStarted ||
+              !view.state.selection.main.empty,
+            (anchor) => {
+              const ref = parse(anchor.dataset.bpRaw!);
+              if (ref) popup.show(anchor, ref, true);
+            },
+          );
+          gestures.add(this.taps);
+        }
         view.contentDOM.addEventListener("mousedown", this.press, true);
         view.contentDOM.addEventListener("click", this.click, true);
       }
       press = (e: MouseEvent) => {
         this.down = undefined;
-        if (e.button !== 0 || !anchorFor(e) || this.view.composing) return;
+        if (
+          this.taps?.fromTouch(e) ||
+          e.button !== 0 ||
+          !anchorFor(e) ||
+          this.view.composing
+        )
+          return;
         if (e.altKey) {
           const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY });
           if (pos !== null) {
@@ -107,6 +131,7 @@ export function editorSupport(popup: Popover) {
         this.down = undefined;
         if (
           !down ||
+          this.taps?.fromTouch(e) ||
           e.altKey ||
           e.shiftKey ||
           e.metaKey ||
@@ -128,6 +153,8 @@ export function editorSupport(popup: Popover) {
         const changed =
           live(update.view) !==
           !!update.startState.field(editorLivePreviewField, false);
+        if (update.docChanged || changed || !update.state.selection.main.empty)
+          this.taps?.cancel();
         if (update.docChanged || changed) popup.close(this.view.dom);
         if (
           update.docChanged ||
@@ -138,6 +165,10 @@ export function editorSupport(popup: Popover) {
           this.decorations = marks(this.view);
       }
       destroy() {
+        if (this.taps) {
+          this.taps.destroy();
+          gestures.delete(this.taps);
+        }
         views.delete(this.view);
         popup.close(this.view.dom);
         this.view.contentDOM.removeEventListener("mousedown", this.press, true);
@@ -173,5 +204,11 @@ export function editorSupport(popup: Popover) {
     }
     return false;
   }
-  return { extension, command };
+  return {
+    extension,
+    command,
+    cancelTouches: () => {
+      for (const taps of gestures) taps.cancel();
+    },
+  };
 }

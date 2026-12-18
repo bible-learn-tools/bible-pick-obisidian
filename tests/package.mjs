@@ -8,14 +8,15 @@ import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
 
 const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
-const zip = manifest.id + "-v" + manifest.version + ".zip";
+const filename = `${manifest.id}-v${manifest.version}.zip`;
+const zip = `releases/v${manifest.version}/${filename}`;
 const prefix = manifest.id + "/";
 const files = ["main.js", "styles.css", "manifest.json", "source.json"];
 
 function readArchive(read = readFileSync) {
   const bytes = read(zip);
   const digest = createHash("sha256").update(bytes).digest("hex");
-  assert.equal(read(zip + ".sha256", "utf8").trim(), digest + "  " + zip);
+  assert.equal(read(zip + ".sha256", "utf8").trim(), digest + "  " + filename);
   return unzipSync(bytes);
 }
 
@@ -42,7 +43,9 @@ test("missing current archive fails without falling back to an old release", () 
       }),
     /missing archive/,
   );
-  assert.deepEqual(requested, [manifest.id + "-v" + manifest.version + ".zip"]);
+  assert.deepEqual(requested, [
+    `releases/v${manifest.version}/bible-peek-v${manifest.version}.zip`,
+  ]);
 });
 
 test("reject a damaged archive, stale version or modified file", () => {
@@ -68,7 +71,7 @@ test("reject a damaged archive, stale version or modified file", () => {
   assert.throws(() => verifyContents(entries), /styles\.css/);
 });
 const require = createRequire(import.meta.url);
-const { StateField } = require("@codemirror/state");
+const { StateField, StateEffect } = require("@codemirror/state");
 const { EditorView } = require("@codemirror/view");
 const createField = (value) =>
   StateField.define({ create: () => value, update: (v) => v });
@@ -77,7 +80,11 @@ const fields = {
   editorInfoField: createField({ editor: {} }),
 };
 class Plugin {
-  app = { workspace: { on: () => ({}) } };
+  app = { workspace: { on: () => ({}), updateOptions: () => {} } };
+  commands = new Map();
+  addSettingTab(tab) {
+    this.tab = tab;
+  }
   cleanup = [];
   registerMarkdownPostProcessor(processor) {
     this.post = processor;
@@ -90,17 +97,50 @@ class Plugin {
     this.cleanup.push(callback);
   }
   addCommand(cmd) {
-    this.command = cmd;
+    this.commands.set(cmd.id, cmd);
   }
   unload() {
     for (const fn of this.cleanup.reverse()) fn();
   }
 }
 class MarkdownRenderChild extends Plugin {}
-const host = { obsidian: { Plugin, MarkdownRenderChild, ...fields } };
+class Setting {
+  constructor(container) {
+    container.toggle = this;
+  }
+  setName() {
+    return this;
+  }
+  setDesc() {
+    return this;
+  }
+  addToggle(callback) {
+    callback(this);
+    return this;
+  }
+  setValue(enabled) {
+    this.enabled = enabled;
+    return this;
+  }
+  onChange(handler) {
+    this.change = handler;
+  }
+}
+const host = {
+  obsidian: {
+    Plugin,
+    MarkdownRenderChild,
+    Setting,
+    Notice: class {},
+    PluginSettingTab: class {},
+    Platform: { isMobile: false },
+    ...fields,
+  },
+};
 for (const name of ["language", "state", "view"])
   host["@codemirror/" + name] = require("@codemirror/" + name);
-function boot(bundle) {
+function boot(bundle, storage = new Map(), mobile = false) {
+  host.obsidian.Platform.isMobile = mobile;
   const module = { exports: {} };
   const sandbox = {
     module,
@@ -111,25 +151,13 @@ function boot(bundle) {
   };
   runInNewContext(bundle, sandbox, { timeout: 4000 });
   const plugin = new module.exports.default();
+  plugin.app.loadLocalStorage = (key) => storage.get(key) ?? null;
+  plugin.app.saveLocalStorage = (key, value) => storage.set(key, value);
   plugin.onload();
   return plugin;
 }
-test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", () => {
-  assert.equal(manifest.id, "bible-peek");
-  assert.equal(
-    manifest.version,
-    JSON.parse(readFileSync("package.json")).version,
-  );
-  const entries = readArchive();
-  verifyContents(entries);
-  const bundle = Buffer.from(entries[prefix + "main.js"]).toString("utf8");
-  const file = "test-vault/示例笔记.md";
-  const before = readFileSync(file);
-  const { window: w } = new JSDOM(
-    "<main>【创11:30-12:3】、【诗119:1-176】</main>",
-    { pretendToBeVisual: true },
-  );
-  const doc = w.document;
+function testWindow(html) {
+  const { window: w } = new JSDOM(html, { pretendToBeVisual: true });
   for (const k of [
     "window",
     "document",
@@ -143,6 +171,22 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     "cancelAnimationFrame",
   ])
     Object.defineProperty(globalThis, k, { value: w[k], configurable: true });
+  return w;
+}
+test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", () => {
+  assert.equal(manifest.id, "bible-peek");
+  assert.equal(manifest.isDesktopOnly, false);
+  assert.equal(
+    manifest.version,
+    JSON.parse(readFileSync("package.json")).version,
+  );
+  const entries = readArchive();
+  verifyContents(entries);
+  const bundle = Buffer.from(entries[prefix + "main.js"]).toString("utf8");
+  const file = "test-vault/示例笔记.md";
+  const before = readFileSync(file);
+  const w = testWindow("<main>【创11:30-12:3】、【诗119:1-176】</main>");
+  const doc = w.document;
   const main = doc.querySelector("main"),
     html = main.innerHTML;
   for (let i = 0; i < 2; i++) {
@@ -165,10 +209,12 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     });
     assert.equal(view.dom.querySelector(".bp-ref").textContent, "【创12:1】");
     assert.ok(
-      plugin.command.editorCheckCallback(
-        false,
-        view.state.field(fields.editorInfoField).editor,
-      ),
+      plugin.commands
+        .get("show-at-cursor")
+        .editorCheckCallback(
+          false,
+          view.state.field(fields.editorInfoField).editor,
+        ),
     );
     assert.ok(
       doc.querySelector(".bp-body").textContent.includes("耶和华对亚伯兰说"),
@@ -181,5 +227,81 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     assert.equal(doc.querySelector(".bp-popover"), null);
   }
   assert.ok(readFileSync(file).equals(before));
+  w.close();
+});
+
+test("mobile switch: refresh live editors and reading fragments, persist only for this device", () => {
+  const bundle = Buffer.from(readArchive()[prefix + "main.js"]).toString(
+    "utf8",
+  );
+  const w = testWindow("<main>【创12:1】</main><article>【来11:8】</article>");
+  const doc = w.document,
+    main = doc.querySelector("main"),
+    other = doc.querySelector("article");
+  const device = new Map();
+  const plugin = boot(bundle, device, true);
+  const children = [];
+  const ctx = { addChild: (child) => children.push(child) };
+  plugin.post(main, ctx);
+  const config = () => [...Object.values(fields), plugin.extension];
+  const view = new EditorView({
+    doc: "【创12:1】",
+    parent: doc.body,
+    extensions: config(),
+  });
+  plugin.app.workspace.updateOptions = () =>
+    view.dispatch({ effects: StateEffect.reconfigure.of(config()) });
+  const toggle = plugin.commands.get("toggle-preview").callback;
+  const show = plugin.commands.get("show-at-cursor").editorCheckCallback;
+  const editor = view.state.field(fields.editorInfoField).editor;
+  const marks = () => doc.querySelectorAll(".bp-ref").length;
+  assert.equal(marks(), 2);
+  main.querySelector(".bp-ref").click();
+  assert.ok(doc.querySelector(".bp-popover"));
+  toggle();
+  assert.equal(doc.querySelector(".bp-popover"), null);
+  plugin.post(other, ctx);
+  assert.equal(marks(), 0);
+  assert.equal(show(false, editor), false);
+  assert.equal(device.get("bible-peek:enabled"), false);
+  const restarted = boot(bundle, device, true),
+    independent = boot(bundle, new Map(), true);
+  assert.equal(restarted.extension.length, 0);
+  assert.equal(independent.extension.length, 1);
+  restarted.unload();
+  independent.unload();
+  plugin.tab.containerEl = doc.createElement("div");
+  plugin.tab.display();
+  assert.equal(plugin.tab.containerEl.toggle.enabled, false);
+  plugin.tab.containerEl.toggle.change(true);
+  assert.equal(marks(), 3);
+  assert.ok(show(true, editor));
+  function tap() {
+    const anchor = view.dom.querySelector(".bp-ref");
+    const finger = { clientX: 20, clientY: 20 };
+    for (const type of ["touchstart", "touchend"]) {
+      const event = new w.Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        touches: type === "touchstart" ? [finger] : [],
+        changedTouches: [finger],
+      });
+      anchor.dispatchEvent(event);
+    }
+  }
+  tap();
+  toggle();
+  toggle();
+  assert.equal(marks(), 3);
+  tap();
+  assert.equal(doc.querySelector(".bp-popover"), null);
+  tap();
+  assert.equal(doc.querySelectorAll(".bp-popover").length, 1);
+  assert.equal(view.state.doc.toString(), "【创12:1】");
+  plugin.unload();
+  view.destroy();
+  assert.equal(doc.querySelector(".bp-popover"), null);
+  for (const child of children) child.unload();
+  assert.equal(main.innerHTML, "【创12:1】");
+  assert.equal(other.innerHTML, "【来11:8】");
   w.close();
 });

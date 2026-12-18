@@ -208,6 +208,221 @@ test("CodeMirror editor: marks, command, alt click, drag, edits and source mode"
   source.destroy();
   w.close();
 });
+function touch(el: Element, type: string, time: number, x = 20, fingers = 1) {
+  const w = el.ownerDocument.defaultView!;
+  const e = new w.Event(type, { bubbles: true, cancelable: true });
+  const t = { clientX: x, clientY: 20 };
+  Object.defineProperties(e, {
+    timeStamp: { value: time },
+    touches: { value: type === "touchend" ? [] : Array(fingers).fill(t) },
+    changedTouches: { value: [t] },
+  });
+  el.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+function tap(el: Element, time: number, x = 20) {
+  assert.equal(touch(el, "touchstart", time, x), false);
+  return touch(el, "touchend", time + 30, x);
+}
+function mobileEditor() {
+  const w = page(),
+    doc = w.document;
+  const pop = new Popover(true);
+  const support = editorSupport(pop);
+  const view = new EditorView({
+    doc: "【创12:1】和【来11:8】再读【创12:1】",
+    parent: doc.querySelector("main")!,
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      support.extension,
+    ],
+  });
+  const refs = () => view.dom.querySelectorAll<HTMLElement>(".bp-ref");
+  const box = () => doc.querySelector<HTMLElement>(".bp-popover");
+  return {
+    w,
+    doc,
+    view,
+    refs,
+    box,
+    support,
+    close() {
+      view.destroy();
+      w.close();
+    },
+  };
+}
+test("mobile: first tap stays native, second opens once, close allows the next lookup", () => {
+  const { w, view, refs, box, close } = mobileEditor();
+  const before = view.state.doc.toString();
+  const now = Date.now();
+  assert.equal(tap(refs()[0], now), false);
+  view.focus();
+  assert.ok(view.hasFocus);
+  // A touch-generated mouse sequence must not run the desktop handler.
+  const a = refs()[0];
+  a.addEventListener("mousedown", (e) => e.stopPropagation(), { once: true });
+  a.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true }));
+  a.click();
+  assert.equal(box(), null);
+  assert.equal(tap(refs()[0], now + 150), true);
+  assert.match(box()!.textContent!, /创世记 12:1/);
+  box()!.querySelector<HTMLButtonElement>(".bp-close")!.click();
+  assert.equal(view.hasFocus, false);
+  tap(refs()[1], now + 450);
+  tap(refs()[1], now + 600);
+  assert.match(box()!.textContent!, /希伯来书 11:8/);
+  assert.equal(view.state.doc.toString(), before);
+  close();
+});
+test("mobile: focus protects selection even when typing pauses; blur restores lookup", () => {
+  const { view, refs, box, close } = mobileEditor();
+  view.focus();
+  tap(refs()[0], 5000);
+  assert.equal(tap(refs()[0], 5200), false);
+  assert.ok(view.hasFocus);
+  assert.equal(box(), null);
+  view.contentDOM.blur();
+  tap(refs()[0], 6000);
+  tap(refs()[0], 6200);
+  assert.ok(box());
+  close();
+});
+test("mobile: veto drag, long press, multitouch, cancellation, text changes and different occurrences", () => {
+  const { w, view, refs, box, support, close } = mobileEditor();
+  const a = refs()[0];
+  tap(a, 0);
+  tap(refs()[2], 100);
+  assert.equal(box(), null);
+  tap(a, 1000);
+  tap(a, 1301);
+  assert.equal(box(), null);
+  tap(a, 2000);
+  tap(a, 2100, 50);
+  assert.equal(box(), null);
+  touch(a, "touchstart", 3000);
+  touch(a, "touchend", 3500);
+  tap(a, 3600);
+  assert.equal(box(), null);
+  touch(a, "touchstart", 4000);
+  touch(a, "touchmove", 4020, 60);
+  touch(a, "touchend", 4050);
+  tap(a, 4100);
+  assert.equal(box(), null);
+  tap(a, 5000);
+  touch(a, "touchstart", 5100, 20, 2);
+  touch(a, "touchend", 5150);
+  assert.equal(box(), null);
+  for (const type of ["touchcancel", "beforeinput", "contextmenu"]) {
+    support.cancelTouches();
+    tap(a, 6000);
+    a.dispatchEvent(new w.Event(type, { bubbles: true }));
+    tap(a, 6100);
+    assert.equal(box(), null);
+  }
+  tap(a, 7000);
+  support.cancelTouches();
+  tap(a, 7100);
+  assert.equal(box(), null);
+  tap(a, 8000);
+  view.dispatch({ changes: { from: view.state.doc.length, insert: "。" } });
+  tap(refs()[0], 8100);
+  assert.equal(box(), null);
+  close();
+});
+test("mobile: IME composition and existing selections prevent lookup", () => {
+  const { w, view, refs, box, close } = mobileEditor();
+  const a = refs()[0];
+  tap(a, 100);
+  view.contentDOM.dispatchEvent(
+    new w.CompositionEvent("compositionstart", { bubbles: true }),
+  );
+  assert.ok(view.compositionStarted);
+  tap(a, 200);
+  tap(a, 300);
+  assert.equal(box(), null);
+  view.contentDOM.dispatchEvent(
+    new w.CompositionEvent("compositionend", { bubbles: true }),
+  );
+  view.dispatch({ selection: { anchor: 1, head: 3 } });
+  tap(refs()[0], 600);
+  tap(refs()[0], 750);
+  assert.equal(box(), null);
+  close();
+});
+test("mobile reading: single click, cancelled interaction, selected text and cleanup", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.textContent = "【创12:1】";
+  const pop = new Popover(true);
+  const undo = decorateReading(root, pop)!;
+  const a = root.querySelector<HTMLElement>(".bp-ref")!;
+  const click = () =>
+    a.dispatchEvent(new w.MouseEvent("click", { bubbles: true, detail: 1 }));
+  const box = () => d.querySelector(".bp-popover");
+  touch(a, "touchstart", 0);
+  touch(a, "touchmove", 15, 65);
+  touch(a, "touchend", 25);
+  click();
+  assert.equal(box(), null);
+  touch(a, "touchstart", 100);
+  touch(a, "touchend", 600);
+  click();
+  assert.equal(box(), null);
+  const range = d.createRange();
+  range.selectNodeContents(a);
+  d.getSelection()!.addRange(range);
+  tap(a, 800);
+  click();
+  assert.equal(box(), null);
+  d.getSelection()!.removeAllRanges();
+  tap(a, 1000);
+  click();
+  assert.ok(box());
+  undo();
+  assert.equal(box(), null);
+  assert.equal(root.innerHTML, "【创12:1】");
+  w.close();
+});
+test("mobile layout follows pane and visible viewport, keeps all verses during resize", () => {
+  const w = page(),
+    d = w.document,
+    pane = d.querySelector("main")!;
+  pane.className = "workspace-leaf-content";
+  let width = 390;
+  pane.getBoundingClientRect = () => new w.DOMRect(25, 10, width, 700);
+  const viewport = Object.assign(new w.EventTarget(), {
+    width: 1000,
+    height: 500,
+    offsetLeft: 0,
+    offsetTop: 0,
+  });
+  Object.defineProperty(w, "visualViewport", { value: viewport });
+  pane.textContent = "【诗119:1-176】【创11:30-12:3】";
+  const undo = decorateReading(pane, new Popover(true))!;
+  const anchors = pane.querySelectorAll<HTMLElement>(".bp-ref");
+  anchors[0].click();
+  const box = d.querySelector<HTMLElement>(".bp-sheet")!;
+  assert.equal(box.style.width, "390px");
+  assert.equal(box.style.left, "25px");
+  assert.equal(box.querySelectorAll(".bp-body p").length, 176);
+  Object.defineProperty(box, "offsetHeight", { value: 180 });
+  viewport.height = 350;
+  viewport.dispatchEvent(new w.Event("resize"));
+  assert.equal(box.style.top, "170px");
+  width = 600;
+  w.dispatchEvent(new w.Event("resize"));
+  assert.equal(box.classList.contains("bp-sheet"), false);
+  assert.equal(box.style.width, "");
+  assert.equal(d.querySelectorAll(".bp-popover").length, 1);
+  anchors[1].click();
+  assert.equal(d.querySelectorAll(".bp-body p").length, 6);
+  undo();
+  w.close();
+});
 test("installed bundle uses only host modules and no network or vault writes", () => {
   const js = readFileSync("dist/bible-peek/main.js", "utf8");
   assert.doesNotMatch(js, /\bfetch\(|XMLHttpRequest|\.vault\.|\.adapter\./);

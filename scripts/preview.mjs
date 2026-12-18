@@ -15,7 +15,7 @@ createServer((req, res) => {
     ["/", ["text/html", page]],
     ["/styles.css", ["text/css", css]],
     ["/preview.js", ["text/javascript", outputFiles[0].contents]],
-  ]).get(req.url);
+  ]).get(req.url.split("?")[0]);
   if (!route) {
     res.writeHead(404).end();
     return;
