@@ -2,15 +2,71 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { unzipSync } from "fflate";
 import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
 
-const zip = "bible-peek-v0.1.0.zip";
-const unpack = (f) =>
-  execFileSync("unzip", ["-p", zip, "bible-peek/" + f], {
-    maxBuffer: 6 * 1024 * 1024,
-  });
+const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
+const zip = manifest.id + "-v" + manifest.version + ".zip";
+const prefix = manifest.id + "/";
+const files = ["main.js", "styles.css", "manifest.json", "source.json"];
+
+function readArchive(read = readFileSync) {
+  const bytes = read(zip);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  assert.equal(read(zip + ".sha256", "utf8").trim(), digest + "  " + zip);
+  return unzipSync(bytes);
+}
+
+function verifyContents(entries) {
+  assert.deepEqual(
+    Object.keys(entries),
+    files.map((f) => prefix + f),
+  );
+  const packaged = JSON.parse(Buffer.from(entries[prefix + "manifest.json"]));
+  assert.equal(packaged.version, manifest.version, "wrong package version");
+  for (const f of files) {
+    const path = prefix + f;
+    assert.ok(readFileSync("dist/" + path).equals(entries[path]), path);
+  }
+}
+
+test("missing current archive fails without falling back to an old release", () => {
+  const requested = [];
+  assert.throws(
+    () =>
+      readArchive((path) => {
+        requested.push(path);
+        throw new Error("missing archive");
+      }),
+    /missing archive/,
+  );
+  assert.deepEqual(requested, [manifest.id + "-v" + manifest.version + ".zip"]);
+});
+
+test("reject a damaged archive, stale version or modified file", () => {
+  const bytes = readFileSync(zip);
+  bytes[0] ^= 1;
+  assert.throws(
+    () =>
+      readArchive((path) =>
+        path === zip ? bytes : readFileSync(path, "utf8"),
+      ),
+    { code: "ERR_ASSERTION" },
+  );
+  const entries = readArchive();
+  assert.throws(
+    () =>
+      verifyContents({
+        ...entries,
+        [prefix + "manifest.json"]: Buffer.from('{"version":"stale"}'),
+      }),
+    /wrong package version/,
+  );
+  entries[prefix + "styles.css"][0] ^= 1;
+  assert.throws(() => verifyContents(entries), /styles\.css/);
+});
 const require = createRequire(import.meta.url);
 const { StateField } = require("@codemirror/state");
 const { EditorView } = require("@codemirror/view");
@@ -44,7 +100,7 @@ class MarkdownRenderChild extends Plugin {}
 const host = { obsidian: { Plugin, MarkdownRenderChild, ...fields } };
 for (const name of ["language", "state", "view"])
   host["@codemirror/" + name] = require("@codemirror/" + name);
-function boot() {
+function boot(bundle) {
   const module = { exports: {} };
   const sandbox = {
     module,
@@ -53,14 +109,20 @@ function boot() {
       return host[id];
     },
   };
-  runInNewContext(unpack("main.js").toString(), sandbox, { timeout: 4000 });
+  runInNewContext(bundle, sandbox, { timeout: 4000 });
   const plugin = new module.exports.default();
   plugin.onload();
   return plugin;
 }
 test("archive integrity and clean offline boot twice with stubbed Obsidian APIs", () => {
-  for (const f of ["manifest.json", "main.js", "styles.css", "source.json"])
-    assert.ok(unpack(f).equals(readFileSync("dist/bible-peek/" + f)), f);
+  assert.equal(manifest.id, "bible-peek");
+  assert.equal(
+    manifest.version,
+    JSON.parse(readFileSync("package.json")).version,
+  );
+  const entries = readArchive();
+  verifyContents(entries);
+  const bundle = Buffer.from(entries[prefix + "main.js"]).toString("utf8");
   const file = "test-vault/示例笔记.md";
   const before = readFileSync(file);
   const { window: w } = new JSDOM(
@@ -84,7 +146,7 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
   const main = doc.querySelector("main"),
     html = main.innerHTML;
   for (let i = 0; i < 2; i++) {
-    const plugin = boot();
+    const plugin = boot(bundle);
     const children = [];
     plugin.post(main, {
       addChild(child) {

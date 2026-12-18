@@ -1,16 +1,16 @@
-# 经文速览 Bible Peek 0.1.0
+# 经文速览 Bible Peek 0.1.1
 
 在 Obsidian 桌面端点击 `【创12:1】`，即可在原处查阅简体《新标点和合本》。经文已打包进 main.js，安装后无需网络、账号或 GPT 密钥。插件只渲染当前笔记的引用，不替换文字。
 
 ## 快速体验
 
-[下载安装包](bible-peek-v0.1.0.zip) 可直接按下文手动安装。如果从源码开始，先运行下方的构建与发布命令生成演示库。
+[下载 v0.1.1 桌面插件](bible-peek-v0.1.1.zip) 和 [SHA-256 校验文件](bible-peek-v0.1.1.zip.sha256)，按下文手动安装。如果从源码开始，先运行下方的构建与发布命令生成演示库。
 
 在 Obsidian 的仓库管理器选择「打开本地仓库」，选择本项目的 **Bible-Peek-Demo** 文件夹。这个独立演示库已放入示例笔记和插件。核实路径和代码来源后，允许此演示库加载第三方插件，在设置中确认「经文速览 Bible Peek」已开启。打开「示例笔记」，点击第一行的【创12:1】。
 
 ## 手动安装
 
-1. 解压 bible-peek-v0.1.0.zip，得到一个名为 bible-peek 的文件夹。不要把整个源码目录放入笔记库。
+1. 将安装包和校验文件放在同一目录。Mac 可在该目录运行 `shasum -a 256 -c bible-peek-v0.1.1.zip.sha256`，Windows 可用 PowerShell 运行 `Get-FileHash .\bible-peek-v0.1.1.zip -Algorithm SHA256` 并与校验文件比对。校验通过后解压 `bible-peek-v0.1.1.zip`，得到 `bible-peek` 文件夹。
 2. 在目标仓库的设置 → 第三方插件中打开插件文件夹。也可在 Finder 按 ⌘⇧. 显示隐藏文件，找到仓库下的 .obsidian/plugins/。如使用了自定义配置目录，以实际目录为准。
 3. 复制解压得到的文件夹，确认路径为 `.obsidian/plugins/bible-peek/main.js`。同层还有 manifest.json、styles.css 和 source.json。不要多套一层目录。
 4. 重新加载 Obsidian，进入设置 → 第三方插件，启用「经文速览 Bible Peek」。面向桌面版 1.12.0 及以上，暂不支持手机。
@@ -42,9 +42,19 @@
 
 ## 开发与复验
 
-使用 Node.js 22、npm、zip 和 unzip。在项目根目录运行 `npm ci --ignore-scripts` 安装锁定的依赖，再执行 `npm run release`。构建使用 data/ 内两份已固定 SHA-256 的原始档案。构建器验证每个 VPL 节号与 USFM 一致，再生成 data/bible.json，按卷延迟解析。构建不会从网上下载经文。
+Windows 已使用 Node.js 24.16.0 和 npm 11.13.0 验证。Mac 计划使用 Node.js 22 复验。压缩和解压由开发依赖 `fflate` 完成，无需安装系统 `zip` 或 `unzip`。
 
-- `npm test` 校验底本、执行 TypeScript 检查、生成 dist/bible-peek 并运行单元与组件测试。
-- `npm run release` 另生成 zip 和校验值，在 test-vault 和 Bible-Peek-Demo 更新测试插件并验证包内文件及离线加载。不会向用户其他仓库安装。
+在项目根目录安装锁定的依赖并生成本地安装包。如需对比不同电脑生成的包，请先将已有的同名 ZIP 和校验文件另存到其他目录。
+
+```sh
+npm ci --ignore-scripts
+npm run release
+```
+
+构建使用 `data/` 内两份已固定 SHA-256 的原始档案，逐条核对 VPL 和 USFM 的卷章节标识，校验经文索引摘要后生成 `data/bible.json`。构建不会从网上下载经文。
+
+- `npm run build` 校验底本、执行 TypeScript 检查并生成 `dist/bible-peek`。
+- `npm test` 先构建，再运行单元与组件测试。
+- `npm run release` 先执行测试，再按 `manifest.json` 中的版本生成 ZIP 和 SHA-256 校验文件，更新 `test-vault` 和 `Bible-Peek-Demo` 内的插件，并验证当前版本的安装包和模拟离线加载。不会向其他笔记库安装或上传文件。
 - `npm run preview` 在本机 127.0.0.1:48129 提供浏览器组件测试页，用 Ctrl+C 结束。
-- [测试报告](测试报告.md) 列出验证边界及客户端复验步骤。
+- [v0.1.1 测试报告及 Mac 复验清单](测试报告-v0.1.1.md) 列出 Windows 实测结果和仍需在 Mac、Obsidian 原生客户端验证的项目。

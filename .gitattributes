@@ -1,0 +1,5 @@
+/manifest.json text eol=lf
+/styles.css text eol=lf
+/data/source.json text eol=lf
+/bible-peek-v*.zip.sha256 text eol=lf
+*.zip binary

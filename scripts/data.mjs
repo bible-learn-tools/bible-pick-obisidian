@@ -1,29 +1,37 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { unzipSync } from "fflate";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 const sha = (raw) => createHash("sha256").update(raw).digest("hex");
 const files = {};
-function unpack(format, pattern, digest) {
+function unpack(format, suffix, digest, count) {
   const f = "cmn-cu89s_" + format + ".zip";
   const path = "data/" + f;
-  assert.equal(sha(readFileSync(path)), digest, f + " checksum mismatch");
+  const raw = readFileSync(path);
+  assert.equal(sha(raw), digest, f + " checksum mismatch");
   files[f] = { url: "https://ebible.org/Scriptures/" + f, sha256: digest };
-  return execFileSync("unzip", ["-p", path, pattern], {
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
+  const entries = unzipSync(raw, {
+    filter: ({ name }) => name.endsWith(suffix),
   });
+  assert.equal(
+    Object.keys(entries).length,
+    count,
+    f + " unexpected file count",
+  );
+  return Buffer.concat(Object.values(entries)).toString("utf8");
 }
 const xml = unpack(
   "vpl",
-  "*_vpl.xml",
+  "_vpl.xml",
   "cc7b6514be85e485014a42b3b1756555c99066a86044a57ae66e6494b22f0d67",
+  1,
 );
 const usfm = unpack(
   "usfm",
-  "*.usfm",
+  ".usfm",
   "569bca1d5e5b33142b63d2856ba4a9f53c8087c66c1f53f9e4ed8f44630555f9",
+  66,
 );
 const books = {},
   keys = new Set(),
@@ -84,6 +92,12 @@ assert.deepEqual(
 );
 for (const book of Object.values(books)) book.rows = JSON.stringify(book.rows);
 const packed = JSON.stringify({ books, omitted });
+const indexDigest = sha(packed);
+assert.equal(
+  indexDigest,
+  "0abb63fbe63243ab5c4cb1e94d6a51de4f9bcdaeb2f9096bf542520e2e8ec3e4",
+  "Bible index differs from the pinned edition",
+);
 writeFileSync("data/bible.json", packed);
 const info = {
   edition: "简体新标点和合本 · 神版",
@@ -97,7 +111,7 @@ const info = {
   merged,
   verses,
   omitted,
-  sha256: sha(packed),
+  sha256: indexDigest,
 };
 writeFileSync("data/source.json", JSON.stringify(info, null, 2) + "\n");
 console.log(

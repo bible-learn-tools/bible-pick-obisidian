@@ -4,26 +4,20 @@ import {
   copyFileSync,
   mkdirSync,
   existsSync,
-  utimesSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { zipSync } from "fflate";
 import { createHash } from "node:crypto";
 const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
 const zip = manifest.id + "-v" + manifest.version + ".zip";
 const files = ["main.js", "styles.css", "manifest.json", "source.json"].map(
   (f) => "bible-peek/" + f,
 );
-// Pin the file dates to the edition date and never inherit stale entries from a prior zip.
-const date = new Date(
-  JSON.parse(readFileSync("data/source.json", "utf8")).sourceDate +
-    "T00:00:00Z",
+// ZIP stores local wall time. Use the same midnight in every time zone.
+const { sourceDate } = JSON.parse(readFileSync("data/source.json", "utf8"));
+const entries = Object.fromEntries(
+  files.map((f) => [f, readFileSync("dist/" + f)]),
 );
-for (const f of files) utimesSync("dist/" + f, date, date);
-const bytes = execFileSync("zip", ["-q", "-X", "-", ...files], {
-  cwd: "dist",
-  env: { ...process.env, TZ: "UTC" },
-  maxBuffer: 8 * 1024 * 1024,
-});
+const bytes = zipSync(entries, { mtime: new Date(sourceDate + "T00:00:00") });
 writeFileSync(zip, bytes);
 const digest = createHash("sha256").update(bytes).digest("hex");
 writeFileSync(zip + ".sha256", digest + "  " + zip + "\n");

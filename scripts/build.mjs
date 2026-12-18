@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdirSync, copyFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 mkdirSync("dist/bible-peek", { recursive: true });
 await build({
   entryPoints: ["src/main.ts"],
@@ -11,5 +11,9 @@ await build({
   target: "es2022",
   external: ["obsidian", "@codemirror/*", "@lezer/*"],
 });
+// Existing Windows checkouts may still have CRLF before the next checkout.
 for (const f of ["manifest.json", "styles.css", "data/source.json"])
-  copyFileSync(f, "dist/bible-peek/" + f.split("/").pop());
+  writeFileSync(
+    "dist/bible-peek/" + f.split("/").pop(),
+    readFileSync(f, "utf8").replaceAll("\r\n", "\n"),
+  );
