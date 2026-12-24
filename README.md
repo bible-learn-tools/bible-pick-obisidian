@@ -1,20 +1,20 @@
-# 经文速览 Bible Peek 0.2.1
+# 经文速览 Bible Peek 0.2.3
 
 在 Obsidian 中打开含有 `【创12:1】` 的笔记，即可原地查阅简体《和合本》（神版，通行电子版）。经文已打包进 main.js，安装后无需网络、账号或 GPT 密钥。插件只渲染当前笔记的引用，不替换文字。
 
-**v0.2.1 合并版**　在桌面端、手机和平板上使用同一安装包。保留 v0.2.0 的触摸操作和设备开关，加入 v0.1.2 的和合本、双窗对照和选节复制。推荐先在独立测试库体验，公开分发前仍需核实底本上游许可。
+**v0.2.3 移动端手势修复**　修复实时预览中触屏单击误开经文的问题，并阻止阅读视图内的经文双击触发上层编辑操作。iPhone 底部面板位置保持不变。推荐先在独立测试库体验，公开分发前仍需核实底本上游许可。
 
-[产品需求](docs/prd/PRD-v0.2.1.md) · [验收清单](docs/test-reports/验收清单-v0.2.1.md) · [测试报告](docs/test-reports/测试报告-v0.2.1.md)
+[产品需求](docs/prd/PRD-v0.2.3.md) · [验收清单](docs/test-reports/验收清单-v0.2.3.md) · [测试报告](docs/test-reports/测试报告-v0.2.3.md)
 
 ## 快速体验
 
-[v0.2.1 安装包](releases/v0.2.1/bible-peek-v0.2.1.zip) 和 [SHA-256 校验文件](releases/v0.2.1/bible-peek-v0.2.1.zip.sha256) 可用于手动安装。其他版本见 [releases](releases/)。如果从源码开始，先运行下方的构建与发布命令生成演示库。
+[v0.2.3 安装包](releases/v0.2.3/bible-peek-v0.2.3.zip) 和 [SHA-256 校验文件](releases/v0.2.3/bible-peek-v0.2.3.zip.sha256) 可用于手动安装。其他版本见 [releases](releases/)。如果从源码开始，先运行下方的构建与发布命令生成演示库。
 
 在 Obsidian 的仓库管理器选择「打开本地仓库」，选择本项目的 **Bible-Peek-Demo** 文件夹。这个独立演示库已放入示例笔记和插件。核实路径和代码来源后，允许此演示库加载第三方插件，在设置中确认「经文速览 Bible Peek」已开启。打开「示例笔记」，点击第一行的【创12:1】。
 
 ## 手动安装
 
-1. 将安装包和校验文件放在同一目录。Mac 可在该目录运行 `shasum -a 256 -c bible-peek-v0.2.1.zip.sha256`，Windows 可用 PowerShell 运行 `Get-FileHash .\bible-peek-v0.2.1.zip -Algorithm SHA256` 并与校验文件比对。校验通过后解压 `bible-peek-v0.2.1.zip`，得到 `bible-peek` 文件夹。
+1. 将安装包和校验文件放在同一目录。Mac 可在该目录运行 `shasum -a 256 -c bible-peek-v0.2.3.zip.sha256`，Windows 可用 PowerShell 运行 `Get-FileHash .\bible-peek-v0.2.3.zip -Algorithm SHA256` 并与校验文件比对。校验通过后解压 `bible-peek-v0.2.3.zip`，得到 `bible-peek` 文件夹。
 2. 在目标仓库的设置 → 第三方插件中打开插件文件夹。也可在 Finder 按 ⌘⇧. 显示隐藏文件，找到仓库下的 .obsidian/plugins/。如使用了自定义配置目录，以实际目录为准。
 3. 复制解压得到的文件夹，确认路径为 `.obsidian/plugins/bible-peek/main.js`。同层还有 manifest.json、styles.css 和 source.json。不要多套一层目录。升级时只替换这四个文件，保留原有的配置文件 `data.json`。
 4. 重新加载 Obsidian 1.12.0 或更高版本，进入设置 → 第三方插件，启用「经文速览 Bible Peek」。通过 iCloud 复验时，在各设备上检查测试库的配置目录和实际加载的插件版本。
@@ -30,8 +30,8 @@
 
 | 使用场景 | 触屏操作 |
 | --- | --- |
-| 阅读视图 | 轻点一次带虚线的引用。长按、选词和滑动不应打开经文。 |
-| 实时预览，编辑器没有焦点 | 单击立即定位光标。快速双击同一处引用可查经，第一次触碰可能短暂唤起键盘。 |
+| 阅读视图 | 轻点立即展开。快速双击同一处引用只展开一次，保持阅读模式。稍后再点可收起临时窗。双击普通正文仍由 Obsidian 处理。长按、选词和滑动不应打开经文。 |
+| 实时预览，编辑器没有焦点 | 轻点一次只定位光标。快速双击同一处引用可查经，第一次触碰可能短暂唤起键盘。 |
 | 实时预览，正在编辑 | 双击留给选词，停笔不会自动恢复查经。需先让编辑器失去焦点，也可主动用「查看光标处经文」命令。 |
 | 连续查经 | 双击查经后点「×」收起，再双击另一处引用。点正文可以重新编辑。 |
 
@@ -79,6 +79,6 @@ npm run release
 
 - `npm run build` 校验底本、执行 TypeScript 检查并生成 `dist/bible-peek`。
 - `npm test` 先构建，再运行单元与组件测试。
-- `npm run release` 先执行测试，再按 `manifest.json` 中的版本自动创建 `releases/v<版本号>/`（如 `releases/v0.2.1/`），将 ZIP 和 SHA-256 校验文件写入该目录。随后更新 `test-vault` 和 `Bible-Peek-Demo` 内的插件，校验当前版本的安装包并模拟离线加载。不会向其他笔记库安装或上传文件。
+- `npm run release` 先执行测试，再按 `manifest.json` 中的版本自动创建 `releases/v<版本号>/`（如 `releases/v0.2.3/`），将 ZIP 和 SHA-256 校验文件写入该目录。随后更新 `test-vault` 和 `Bible-Peek-Demo` 内的插件，校验当前版本的安装包并模拟离线加载。不会向其他笔记库安装或上传文件。
 - `npm run preview` 在本机 `http://127.0.0.1:48129/` 提供组件测试页。选择「切换到移动端」，可切换窄屏和宽屏，并用按钮模拟双击和编辑保护。测试页不模拟系统键盘。用 Ctrl+C 结束服务。
-- [v0.2.1 测试报告](docs/test-reports/测试报告-v0.2.1.md) 记录本地验证与真机待测项目。
+- [v0.2.3 测试报告](docs/test-reports/测试报告-v0.2.3.md) 记录本地验证与真机待测项目。

@@ -78,6 +78,8 @@ function anchorFor(event: MouseEvent) {
   return (event.target as Element).closest<HTMLElement>(".bp-ref[data-bp-raw]");
 }
 export function editorSupport(popup: Popover) {
+  // On mobile, compatibility mousedown events cannot identify a real mouse.
+  const pressEvent = popup.mobile ? "pointerdown" : "mousedown";
   const views = new Set<EditorView>();
   const gestures = new Set<ReturnType<typeof doubleTap>>();
   const extension = ViewPlugin.fromClass(
@@ -103,18 +105,28 @@ export function editorSupport(popup: Popover) {
           );
           gestures.add(this.taps);
         }
-        view.contentDOM.addEventListener("mousedown", this.press, true);
+        view.contentDOM.addEventListener(pressEvent, this.press, true);
+        if (popup.mobile) {
+          view.contentDOM.addEventListener("touchstart", this.clearPress, true);
+          view.contentDOM.addEventListener(
+            "pointercancel",
+            this.clearPress,
+            true,
+          );
+        }
         view.contentDOM.addEventListener("click", this.click, true);
       }
-      press = (e: MouseEvent) => {
+      clearPress = () => {
         this.down = undefined;
-        if (
-          this.taps?.fromTouch(e) ||
-          e.button !== 0 ||
-          !anchorFor(e) ||
-          this.view.composing
-        )
-          return;
+      };
+      press = (e: MouseEvent) => {
+        this.clearPress();
+        if (popup.mobile) {
+          const source = (e as PointerEvent).pointerType;
+          if (source !== "touch") this.taps?.cancel();
+          if (source !== "mouse") return;
+        }
+        if (e.button !== 0 || !anchorFor(e) || this.view.composing) return;
         if (e.altKey) {
           const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY });
           if (pos !== null) {
@@ -131,7 +143,7 @@ export function editorSupport(popup: Popover) {
         this.down = undefined;
         if (
           !down ||
-          this.taps?.fromTouch(e) ||
+          (popup.mobile && (e as PointerEvent).pointerType === "touch") ||
           e.altKey ||
           e.shiftKey ||
           e.metaKey ||
@@ -172,7 +184,17 @@ export function editorSupport(popup: Popover) {
         }
         views.delete(this.view);
         popup.close(this.view.dom);
-        this.view.contentDOM.removeEventListener("mousedown", this.press, true);
+        this.view.contentDOM.removeEventListener(pressEvent, this.press, true);
+        this.view.contentDOM.removeEventListener(
+          "touchstart",
+          this.clearPress,
+          true,
+        );
+        this.view.contentDOM.removeEventListener(
+          "pointercancel",
+          this.clearPress,
+          true,
+        );
         this.view.contentDOM.removeEventListener("click", this.click, true);
       }
     },

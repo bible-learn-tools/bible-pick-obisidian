@@ -289,6 +289,91 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
   w.close();
 });
 
+test("mobile archive: rapid reading clicks keep the temporary panel beside a pinned passage", async () => {
+  const w = testWindow("<main>【创1:1】【来11:8】【约3:16】</main>");
+  const d = w.document,
+    root = d.querySelector("main");
+  const plugin = await boot(
+    Buffer.from(readArchive()[prefix + "main.js"]).toString(),
+    new Map(),
+    true,
+  );
+  const children = [];
+  plugin.post(root, { addChild: (child) => children.push(child) });
+  const [a, b, c] = root.querySelectorAll(".bp-ref");
+  function click(anchor, time, detail = 1) {
+    const event = new w.MouseEvent("click", { bubbles: true, detail });
+    Object.defineProperty(event, "timeStamp", { value: time });
+    anchor.dispatchEvent(event);
+  }
+  click(a, 0);
+  const pinned = d.querySelector(".bp-mobile");
+  click(a, 100, 2);
+  assert.ok(pinned && pinned.isConnected);
+  pinned.querySelector(".bp-pin").click();
+  click(b, 200);
+  const temporary = d.querySelector(".bp-mobile:not(.bp-pinned)");
+  click(b, 300);
+  assert.ok(temporary && temporary.isConnected);
+  assert.equal(d.querySelectorAll(".bp-mobile").length, 2);
+  click(c, 400);
+  assert.equal(temporary.isConnected, false);
+  assert.equal(c.getAttribute("aria-expanded"), "true");
+  click(c, 1400);
+  assert.equal(d.querySelectorAll(".bp-mobile").length, 1);
+  assert.ok(pinned.isConnected);
+  plugin.unload();
+  for (const child of children) child.unload();
+  w.close();
+});
+
+test("mobile archive: isolate reading double-click from edit and ignore compatibility clicks in Live Preview", async () => {
+  const w = testWindow("<article>【创12:1】</article>");
+  const d = w.document,
+    article = d.querySelector("article");
+  const plugin = await boot(
+    Buffer.from(readArchive()[prefix + "main.js"]).toString(),
+    new Map(),
+    true,
+  );
+  const children = [];
+  plugin.post(article, { addChild: (child) => children.push(child) });
+  const view = new EditorView({
+    doc: "【创12:1】",
+    parent: d.body,
+    extensions: [...Object.values(fields), plugin.extension],
+  });
+  try {
+    const anchor = view.dom.querySelector(".bp-ref");
+    anchor.addEventListener("mousedown", (e) => e.stopPropagation());
+    for (const type of ["mousedown", "click"])
+      anchor.dispatchEvent(
+        new w.MouseEvent(type, { bubbles: true, detail: 1 }),
+      );
+    assert.equal(d.querySelector(".bp-popover"), null);
+    let editing = false;
+    article.addEventListener("dblclick", () => {
+      editing = true;
+    });
+    const ref = article.querySelector(".bp-ref");
+    for (const [type, detail] of [
+      ["click", 1],
+      ["click", 2],
+      ["dblclick", 2],
+    ])
+      ref.dispatchEvent(
+        new w.MouseEvent(type, { bubbles: true, cancelable: true, detail }),
+      );
+    assert.equal(editing, false);
+    assert.equal(d.querySelectorAll(".bp-mobile").length, 1);
+  } finally {
+    view.destroy();
+    plugin.unload();
+    for (const child of children) child.unload();
+    w.close();
+  }
+});
+
 test("mobile switch: refresh live editors and reading fragments, persist only for this device", async () => {
   const bundle = Buffer.from(readArchive()[prefix + "main.js"]).toString(
     "utf8",

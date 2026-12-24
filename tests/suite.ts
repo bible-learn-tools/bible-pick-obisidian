@@ -285,6 +285,36 @@ test("mobile: first tap stays native, second opens once, close allows the next l
   assert.equal(view.state.doc.toString(), before);
   close();
 });
+test("mobile editor: only an explicit mouse pointer can start a single-click lookup", () => {
+  const { w, refs, box, close } = mobileEditor();
+  const a = refs()[0];
+  a.addEventListener("mousedown", (e) => e.stopPropagation());
+  function click(pointerType?: string) {
+    if (pointerType !== undefined) {
+      const down = new w.MouseEvent("pointerdown", { bubbles: true });
+      Object.defineProperty(down, "pointerType", { value: pointerType });
+      a.dispatchEvent(down);
+    }
+    a.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true }));
+    a.dispatchEvent(new w.MouseEvent("click", { bubbles: true, detail: 1 }));
+  }
+  // No touchstart delivered, or WebView compatibility events arriving late.
+  for (const source of ["touch", "", undefined, "pen"]) {
+    click(source);
+    assert.equal(box(), null);
+  }
+  tap(a, 10);
+  click();
+  assert.equal(box(), null);
+  tap(a, 150);
+  assert.ok(box());
+  click();
+  assert.ok(box());
+  box()!.querySelector<HTMLButtonElement>(".bp-close")!.click();
+  click("mouse");
+  assert.ok(box());
+  close();
+});
 test("mobile: focus protects selection even when typing pauses; blur restores lookup", () => {
   const { view, refs, box, close } = mobileEditor();
   view.focus();
@@ -393,6 +423,113 @@ test("mobile reading: single click, cancelled interaction, selected text and cle
   undo();
   assert.equal(box(), null);
   assert.equal(root.innerHTML, "【创12:1】");
+  w.close();
+});
+function readingClick(el: HTMLElement, time: number, detail = 1) {
+  const w = el.ownerDocument.defaultView!;
+  const click = new w.MouseEvent("click", { bubbles: true, detail });
+  Object.defineProperty(click, "timeStamp", { value: time });
+  el.dispatchEvent(click);
+}
+test("mobile reading B01–B03: immediate open, double tap keeps the same panel, later tap closes", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.textContent = "【创12:1】";
+  const undo = decorateReading(root, new Popover(true))!;
+  const a = root.querySelector<HTMLElement>(".bp-ref")!;
+  const box = () => d.querySelector(".bp-popover");
+  for (const [base, delay, detail] of [
+    [0, 100, 2],
+    [2000, 350, 1],
+  ]) {
+    tap(a, base);
+    readingClick(a, base + 30);
+    const first = box();
+    assert.ok(first);
+    tap(a, base + delay);
+    readingClick(a, base + delay + 30, detail);
+    assert.equal(box(), first);
+    assert.equal(a.getAttribute("aria-expanded"), "true");
+    readingClick(a, base + 1030);
+    assert.equal(box(), null);
+  }
+  readingClick(a, 4000);
+  readingClick(a, 4351);
+  assert.equal(box(), null);
+  undo();
+  w.close();
+});
+test("mobile reading: the host only receives double taps outside the reference", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.innerHTML = "【创12:1】<span>正文</span>";
+  const undo = decorateReading(root, new Popover(true))!;
+  const a = root.querySelector<HTMLElement>(".bp-ref")!;
+  const body = root.querySelector<HTMLElement>("span:last-child")!;
+  const seen: string[] = [];
+  for (const name of ["touchstart", "touchend", "dblclick"])
+    root.addEventListener(name, (e) => seen.push(e.type));
+  const double = (el: HTMLElement) =>
+    el.dispatchEvent(
+      new w.MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+    );
+  assert.equal(tap(a, 0), false);
+  readingClick(a, 30);
+  const first = d.querySelector(".bp-mobile");
+  assert.equal(tap(a, 100), true);
+  readingClick(a, 130, 2);
+  assert.equal(double(a), false);
+  assert.deepEqual(seen, []);
+  assert.ok(first && first.isConnected);
+  tap(body, 500);
+  assert.equal(double(body), true);
+  assert.deepEqual(seen, ["touchstart", "touchend", "dblclick"]);
+  undo();
+  assert.equal(double(a), true);
+  w.close();
+});
+test("mobile reading: a rendered fragment mounted inside Live Preview cannot open on click", () => {
+  const w = page(),
+    d = w.document,
+    editor = d.querySelector("main")!;
+  editor.className = "cm-editor";
+  const fragment = d.createElement("div");
+  fragment.textContent = "【创12:1】";
+  const undo = decorateReading(fragment, new Popover(true))!;
+  editor.append(fragment);
+  const a = fragment.querySelector<HTMLElement>(".bp-ref")!;
+  readingClick(a, 10);
+  assert.equal(d.querySelector(".bp-popover"), null);
+  undo();
+  w.close();
+});
+test("mobile reading: independent anchors, explicit close, keyboard and pointer input", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.textContent = "【创12:1】【创12:1】";
+  const undo = decorateReading(root, new Popover(true))!;
+  const [a, b] = root.querySelectorAll<HTMLElement>(".bp-ref");
+  const box = () => d.querySelector(".bp-popover");
+  readingClick(a, 100);
+  readingClick(b, 150);
+  assert.equal(b.getAttribute("aria-expanded"), "true");
+  readingClick(a, 200);
+  assert.equal(a.getAttribute("aria-expanded"), "true");
+  box()!.querySelector<HTMLButtonElement>(".bp-close")!.click();
+  readingClick(a, 250);
+  assert.ok(box());
+  a.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" }));
+  assert.equal(box(), null);
+  readingClick(a, 300);
+  const pointer = new w.Event("pointerdown", { bubbles: true });
+  Object.defineProperty(pointer, "pointerType", { value: "mouse" });
+  a.dispatchEvent(pointer);
+  readingClick(a, 350);
+  assert.equal(box(), null);
+  undo();
   w.close();
 });
 test("mobile layout follows pane and visible viewport, keeps all verses during resize", () => {

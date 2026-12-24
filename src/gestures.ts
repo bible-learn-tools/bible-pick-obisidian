@@ -16,19 +16,17 @@ export function doubleTap(
   const doc = root.ownerDocument;
   let first: Tap | undefined;
   let current: Tap | undefined;
-  let lastTouch = -Infinity;
   const cancel = () => {
     first = current = undefined;
   };
   function target(e: TouchEvent) {
-    const el = (e.target as Element)?.closest?.<HTMLElement>(
-      ".bp-ref[data-bp-from]",
-    );
+    const node = e.target as Node;
+    const target = node.nodeType === 3 ? node.parentElement : (node as Element);
+    const el = target?.closest?.<HTMLElement>(".bp-ref[data-bp-from]");
     return el && root.contains(el) ? el : null;
   }
   function start(e: TouchEvent) {
     const el = target(e);
-    if (el) lastTouch = e.timeStamp;
     if (!el || current || e.touches.length !== 1 || blocked()) return cancel();
     const t = e.touches[0];
     current = {
@@ -60,7 +58,6 @@ export function doubleTap(
   }
   function end(e: TouchEvent) {
     const el = target(e);
-    if (el) lastTouch = e.timeStamp;
     if (
       !current ||
       !el ||
@@ -84,16 +81,9 @@ export function doubleTap(
     root.blur();
     if (el.isConnected) open(el);
   }
-  function pointer(e: PointerEvent) {
-    if (e.pointerType !== "touch") {
-      lastTouch = -Infinity;
-      cancel();
-    }
-  }
   doc.addEventListener("touchstart", start, { capture: true, passive: true });
   root.addEventListener("touchmove", move, { capture: true, passive: true });
   root.addEventListener("touchend", end, { capture: true, passive: false });
-  root.addEventListener("pointerdown", pointer, true);
   const interrupts = [
     "touchcancel",
     "compositionstart",
@@ -104,14 +94,11 @@ export function doubleTap(
   for (const type of interrupts) root.addEventListener(type, cancel, true);
   return {
     cancel,
-    // Some WebViews synthesize mousedown/click even on an ignored tap.
-    fromTouch: (e: MouseEvent) => e.timeStamp - lastTouch < 750,
     destroy() {
       cancel();
       doc.removeEventListener("touchstart", start, true);
       root.removeEventListener("touchmove", move, true);
       root.removeEventListener("touchend", end, true);
-      root.removeEventListener("pointerdown", pointer, true);
       for (const type of interrupts)
         root.removeEventListener(type, cancel, true);
     },
