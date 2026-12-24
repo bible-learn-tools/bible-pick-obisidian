@@ -1,0 +1,9 @@
+{
+  "id": "bible-peek",
+  "name": "经文速览 Bible Peek",
+  "version": "0.2.3",
+  "minAppVersion": "1.12.0",
+  "description": "桌面、手机和平板离线查阅简体和合本，支持双窗钉住对照、选节复制与出处格式设置。",
+  "author": "Wythe",
+  "isDesktopOnly": false
+}
