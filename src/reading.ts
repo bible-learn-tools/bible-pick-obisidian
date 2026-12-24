@@ -1,11 +1,16 @@
 import { references } from "./scripture";
 import type { Popover } from "./popover";
+import { popupOnly, type Display } from "./preferences";
 
 // Reading opens on the first click, independently of Live Preview's tap recognizer.
 const readingRepeatMs = 350;
 const excluded =
-  "code,pre,a,button,script,style,textarea,svg,.bp-ref,.bp-popover,.metadata-container,.frontmatter,.frontmatter-container,.internal-link,.external-link,.math,.cm-editor";
-export function decorateReading(root: HTMLElement, popup: Popover) {
+  "code,pre,a,button,script,style,textarea,svg,.bp-ref,.bp-panel,.metadata-container,.frontmatter,.frontmatter-container,.internal-link,.external-link,.math,.cm-editor";
+export function decorateReading(
+  root: HTMLElement,
+  popup: Popover,
+  display: Display = popupOnly,
+) {
   const doc = root.ownerDocument;
   const nodes: Text[] = [];
   const walker = doc.createTreeWalker(root, 4);
@@ -14,6 +19,14 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
       nodes.push(n as Text);
   }
   const anchors: HTMLElement[] = [];
+  const expanded = new Map<HTMLElement, HTMLElement>();
+  const paragraph = (a: HTMLElement) =>
+    a.closest("p, li, blockquote, h1, h2, h3, h4, h5, h6") ?? a.parentElement!;
+  const collapse = (a: HTMLElement) => {
+    expanded.get(a)?.remove();
+    expanded.delete(a);
+    a.setAttribute("aria-expanded", "false");
+  };
   const pointers =
     popup.mobile && doc.defaultView
       ? new doc.defaultView.AbortController()
@@ -26,9 +39,30 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
       a.className = "bp-ref";
       a.setAttribute("role", "button");
       a.setAttribute("aria-expanded", "false");
-      a.setAttribute("aria-haspopup", "dialog");
       a.tabIndex = 0;
       a.textContent = ref.raw;
+      const activate = () =>
+        display("reading", (mode) => {
+          if (!a.isConnected || !a.onclick) return;
+          if (expanded.has(a)) return collapse(a);
+          if (mode === "popup") {
+            a.setAttribute("aria-haspopup", "dialog");
+            return popup.show(a, ref);
+          }
+          a.removeAttribute("aria-haspopup");
+          const box = popup.inline(a, ref, () => collapse(a));
+          const block = paragraph(a);
+          let after: Element = block;
+          for (const prior of anchors) {
+            if (prior === a) break;
+            const open = expanded.get(prior);
+            if (open && paragraph(prior) === block) after = open;
+          }
+          if (after === root && !root.matches("p,li")) root.append(box);
+          else after.after(box);
+          expanded.set(a, box);
+          a.setAttribute("aria-expanded", "true");
+        });
       // Use only the native click to open. Reject clicks following a cancelled touch.
       let rejected = false;
       let openedAt = -Infinity;
@@ -108,7 +142,7 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
         event.stopPropagation();
         if (mobileTap && repeatsOpenTap(event.timeStamp)) return;
         openedAt = mobileTap ? event.timeStamp : -Infinity;
-        popup.show(a, ref);
+        activate();
       };
       a.onkeydown = (e) => {
         if (inEditor()) return;
@@ -116,7 +150,7 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
           e.preventDefault();
           e.stopPropagation();
           openedAt = -Infinity;
-          popup.show(a, ref);
+          activate();
         }
       };
       anchors.push(a);
@@ -132,6 +166,7 @@ export function decorateReading(root: HTMLElement, popup: Popover) {
     return () => {
       pointers?.abort();
       for (const a of anchors) {
+        collapse(a);
         popup.dismiss(a);
         a.onclick = null;
         a.ondblclick = null;

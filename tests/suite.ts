@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { EditorView } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
 import {
   editorInfoField,
@@ -13,6 +13,14 @@ import {
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
+import BiblePeek from "../src/main";
+import {
+  displayKey,
+  recommended,
+  classic,
+  initialDisplay,
+  SharedStore,
+} from "../src/preferences";
 import { parse, references, label, lookup, formatCopy } from "../src/scripture";
 import { books } from "../data/bible.json";
 const ref = (s: string) => parse("【" + s + "】")!;
@@ -921,5 +929,495 @@ test("mobile sheets: keep selected CUV text and order through pin exchange, keyb
   w.dispatchEvent(new w.Event("resize"));
   assert.equal(d.querySelectorAll(".bp-popover").length, 0);
   undo();
+  w.close();
+});
+
+test("05–08 reading: occurrence order, scoped selection, transfer, retry and cleanup", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.innerHTML = "<p>比较【创1:1-3】和【来11:8】。</p><p>再看【创1:1-3】</p>";
+  const before = root.innerHTML;
+  const pop = new Popover(false, () => "passage");
+  const cleanup = decorateReading(root, pop, (_, show) => show("inline"))!;
+  const [a, b, c] = root.querySelectorAll(".bp-ref");
+  const boxes = () => root.querySelectorAll(".bp-inline");
+  const title = (el: Element) => el.querySelector("strong")!.textContent;
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: { writeText: (s: string) => (copied = s) },
+  });
+  b.click();
+  c.click();
+  a.click();
+  assert.deepEqual([...boxes()].map(title), [
+    "创世记 1:1-3",
+    "希伯来书 11:8",
+    "创世记 1:1-3",
+  ]);
+  assert.equal(root.children[3].tagName, "P");
+  assert.equal(d.querySelector(".bp-popover"), null);
+  const [first, second, third] = boxes();
+  third.querySelector("p").click();
+  first.querySelectorAll("p")[2].click();
+  first.querySelector("p").click();
+  first.querySelector(".bp-copy").click();
+  assert.equal(
+    copied,
+    "【创1:1,3】\n起初，神创造天地。\n神说：要有光，就有了光。",
+  );
+  const append = d.body.append;
+  d.body.append = () => {
+    throw new Error("simulated window failure");
+  };
+  first.querySelector(".bp-pin").click();
+  assert.equal(boxes().length, 3);
+  assert.equal(first.querySelectorAll('[aria-checked="true"]').length, 2);
+  d.body.append = append;
+  first.querySelector(".bp-body").scrollTop = 127;
+  first.querySelector(".bp-pin").click();
+  const pinned = d.querySelector(".bp-pinned")!;
+  assert.equal(pinned.querySelectorAll('[aria-checked="true"]').length, 2);
+  assert.equal(pinned.querySelector(".bp-body").scrollTop, 127);
+  assert.equal(boxes().length, 2);
+  assert.equal(boxes()[0], second);
+  pinned.querySelector(".bp-close").click();
+  assert.equal(boxes().length, 2);
+  a.click();
+  a.click();
+  assert.equal(boxes().length, 2);
+  assert.equal(third.querySelectorAll('[aria-checked="true"]').length, 1);
+  second.querySelector(".bp-close").click();
+  assert.equal(boxes().length, 1);
+  cleanup();
+  assert.equal(root.innerHTML, before);
+  w.close();
+});
+
+test("04–08 editor: paragraph widgets map edits, stay independent, pin and clear without writing", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const pop = new Popover();
+  const { extension, command, collapse } = editorSupport(pop, (_, show) =>
+    show("inline"),
+  );
+  const doc = "【创1:1】和【来11:8】\n同段下一行\n\n【创1:1】";
+  const view = new EditorView({
+    parent: root,
+    doc,
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      extension,
+    ],
+  });
+  const boxes = () => root.querySelectorAll(".bp-inline");
+  const open = (pos: number) => {
+    view.dispatch({ selection: { anchor: pos } });
+    assert.ok(command(false, fakeEditor));
+  };
+  open(doc.indexOf("来"));
+  open(0);
+  open(doc.lastIndexOf("创"));
+  assert.equal(view.state.doc.toString(), doc);
+  assert.equal(boxes().length, 3);
+  assert.equal(boxes()[0].previousElementSibling.textContent, "同段下一行");
+  assert.deepEqual(
+    [...boxes()].map((box) => box.querySelector("strong").textContent),
+    ["创世记 1:1", "希伯来书 11:8", "创世记 1:1"],
+  );
+  boxes()[2].querySelector("p").click();
+  view.dispatch({ changes: { from: 0, insert: "加入" } });
+  assert.equal(boxes().length, 3);
+  view.dispatch({ changes: { from: 0, to: 2, insert: "" } });
+  open(0);
+  assert.equal(boxes().length, 2);
+  assert.equal(
+    boxes()[1].querySelector("p").getAttribute("aria-checked"),
+    "true",
+  );
+  boxes()[1].querySelector(".bp-pin").click();
+  assert.equal(boxes().length, 1);
+  assert.equal(d.querySelectorAll(".bp-pinned [aria-checked=true]").length, 1);
+  collapse(root);
+  assert.equal(boxes().length, 0);
+  assert.equal(view.state.doc.toString(), doc);
+  assert.ok(d.querySelector(".bp-pinned"));
+  view.destroy();
+  assert.equal(d.querySelector(".bp-pinned"), null);
+  w.close();
+});
+
+test("09 transfer at capacity keeps the previous pin, then Esc closes in order", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.innerHTML = "<p>【创12:1】【来11:8】【约3:16】</p>";
+  const pop = new Popover();
+  decorateReading(root, pop, (_, show) => show("inline"));
+  const anchors = root.querySelectorAll(".bp-ref");
+  anchors[2].click();
+  pop.show(anchors[0], ref("创12:1"));
+  d.querySelector(".bp-popover .bp-pin")!.click();
+  pop.show(anchors[1], ref("来11:8"));
+  const button = root.querySelector(".bp-inline .bp-pin");
+  const originalRect = anchors[2].getBoundingClientRect;
+  anchors[2].getBoundingClientRect = () => {
+    throw new Error("layout failed");
+  };
+  button.click();
+  assert.equal(d.querySelectorAll(".bp-popover").length, 2);
+  assert.ok(root.querySelector(".bp-inline"));
+  assert.equal(d.querySelector(".bp-pinned strong").textContent, "创世记 12:1");
+  anchors[2].getBoundingClientRect = originalRect;
+  button.dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
+  button.click();
+  const titles = () =>
+    [...d.querySelectorAll(".bp-popover strong")].map((el) => el.textContent);
+  assert.deepEqual(titles(), ["创世记 12:1", "约翰福音 3:16"]);
+  assert.equal(
+    d.querySelector(".bp-pinned strong").textContent,
+    "约翰福音 3:16",
+  );
+  assert.ok(!root.querySelector(".bp-inline"));
+  const esc = () =>
+    d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  esc();
+  assert.deepEqual(titles(), ["约翰福音 3:16"]);
+  esc();
+  assert.deepEqual(titles(), []);
+  w.close();
+});
+
+async function loadPlugin(local = new Map(), data = { saved: null as any }) {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const plugin = new BiblePeek();
+  const app = {
+    loadLocalStorage: (key: string) => local.get(key) ?? null,
+    saveLocalStorage: (key: string, value: unknown) => local.set(key, value),
+    workspace: {
+      on() {},
+      updateOptions() {},
+      activeLeaf: {
+        getViewState: () => ({ state: { mode: "preview" } }),
+        view: { containerEl: root },
+      },
+    },
+  };
+  Object.assign(plugin, {
+    app,
+    loadData: async () => data.saved,
+    saveData: async (v: unknown) => {
+      data.saved = v;
+    },
+  });
+  await plugin.onload();
+  root.innerHTML = "<p>【创1:1-3】【来11:8】</p>";
+  plugin.process(root, { addChild() {} });
+  const refs = () => root.querySelectorAll(".bp-ref");
+  const close = () => {
+    plugin.unload();
+    w.close();
+  };
+  return { w, d, root, plugin, refs, close, local, data };
+}
+
+test("11a–f install evidence, no startup prompt, both choices persist across restart", async () => {
+  assert.deepEqual(initialDisplay(null, "new"), recommended);
+  assert.deepEqual(initialDisplay(null, "upgrade"), classic);
+  assert.equal(initialDisplay(null, "unknown"), undefined);
+  const custom = { reading: "popup", editor: "inline" };
+  assert.deepEqual(initialDisplay(custom, "upgrade"), custom);
+  for (const [index, expected] of [recommended, classic].entries()) {
+    const first = await loadPlugin();
+    assert.equal(first.d.querySelector("dialog"), null);
+    first.refs()[0].click();
+    first.refs()[1].click();
+    assert.equal(first.d.querySelectorAll("dialog").length, 1);
+    first.d.querySelectorAll("dialog button")[index].click();
+    const selector = index ? ".bp-popover" : ".bp-inline";
+    assert.ok(first.d.querySelector(selector));
+    assert.deepEqual(first.local.get(displayKey), expected);
+    first.close();
+    const next = await loadPlugin(first.local, first.data);
+    next.refs()[0].click();
+    assert.equal(next.d.querySelector("dialog"), null);
+    assert.ok(next.d.querySelector(selector));
+    next.close();
+  }
+});
+
+test("10–11 disabled v0.2.3 stays disabled, old format and per-vault preferences survive", async () => {
+  const data = { saved: { format: "passage" } };
+  const local = new Map([["bible-peek:enabled", false]]);
+  const old = await loadPlugin(local, data);
+  assert.equal(old.refs().length, 0);
+  assert.deepEqual(local.get(displayKey), classic);
+  old.plugin.commands.get("toggle-preview").callback();
+  old.refs()[0].click();
+  assert.ok(old.d.querySelector(".bp-popover"));
+  assert.equal(data.saved.format, "passage");
+  old.close();
+  const other = await loadPlugin();
+  other.refs()[0].click();
+  assert.ok(other.d.querySelector("dialog"));
+  other.d.querySelector("dialog button").click();
+  assert.deepEqual(other.local.get(displayKey), recommended);
+  other.close();
+  assert.deepEqual(local.get(displayKey), classic);
+});
+
+test("01–04, 06 settings previews, independent reset, all display combinations, active note only", async () => {
+  const { w, d, root, plugin, refs, close, local } = await loadPlugin(
+    new Map([[displayKey, recommended]]),
+  );
+  const other = d.createElement("aside");
+  d.body.append(other);
+  other.innerHTML = "<p>【创1:1】</p>";
+  plugin.process(other, { addChild() {} });
+  const settings = plugin.tab;
+  settings.display();
+  const el = settings.containerEl;
+  assert.equal(el.querySelectorAll("details:not([open])").length, 2);
+  assert.equal(el.querySelectorAll(".bp-sample").length, 2);
+  const [r, b] = el.querySelectorAll("section");
+  function change(parent: Element, key: string, value: string | boolean) {
+    const input = parent.querySelector('[data-name="' + key + '"] input')!;
+    if (typeof value === "boolean") input.checked = value;
+    else input.value = value;
+    input.dispatchEvent(new w.Event("change"));
+  }
+  change(r, "粗体", true);
+  change(b, "显示节号", false);
+  change(b, "字号（px）", "24");
+  change(b, "编辑配色与排版", "dark");
+  change(b, "斜体", true);
+  const css = () => d.head.querySelector("style")!.textContent;
+  assert.match(css(), /--bp-ref-weight: bold/);
+  assert.match(css(), /--bp-number: none/);
+  assert.match(css(), /--bp-size: 24px/);
+  assert.match(css(), /theme-dark[^}]*--bp-style: italic/);
+  r.querySelector("button").click();
+  assert.doesNotMatch(css(), /--bp-ref-weight: bold/);
+  assert.match(css(), /--bp-size: 24px/);
+  const editor = new EditorView({
+    parent: root,
+    doc: "【创1:1】",
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      plugin.extension,
+    ],
+  });
+  for (const reading of ["inline", "popup"])
+    for (const mode of ["popup", "inline"]) {
+      change(el, "阅读视图", reading);
+      change(el, "实时预览", mode);
+      assert.deepEqual(local.get(displayKey), { reading, editor: mode });
+      refs()[0].click();
+      assert.ok(
+        d.querySelector(
+          reading === "inline" ? "p + .bp-inline" : ".bp-popover",
+        ),
+      );
+      refs()[0].click();
+      plugin.commands
+        .get("show-at-cursor")
+        .editorCheckCallback(false, fakeEditor);
+      assert.ok(
+        d.querySelector(
+          mode === "inline" ? ".cm-content .bp-inline" : ".bp-popover",
+        ),
+      );
+    }
+  change(el, "阅读视图", "inline");
+  refs()[0].click();
+  refs()[1].click();
+  assert.equal(root.querySelectorAll(".bp-inline").length, 3);
+  other.querySelector(".bp-ref").click();
+  plugin.commands.get("collapse-all").checkCallback(false);
+  assert.equal(root.querySelectorAll(".bp-inline").length, 0);
+  assert.ok(other.querySelector(".bp-inline"));
+  editor.destroy();
+  plugin.commands.get("toggle-preview").callback();
+  assert.ok(!d.querySelector(".bp-inline,.bp-popover,.bp-ref"));
+  close();
+});
+
+test("10 queued changes preserve external updates, unknown fields and offline reload", async () => {
+  let data: any = { format: "verse", extra: 42 };
+  let errors = 0;
+  const store = new SharedStore(
+    {
+      loadData: async () => data,
+      saveData: async (value) => {
+        data = value;
+      },
+    },
+    () => {},
+    () => {
+      errors++;
+    },
+  );
+  await store.reload();
+  data.format = "passage";
+  store.edit((v) => {
+    v.styles.reference.dark.color = "#112233";
+  });
+  await store.edit((v) => {
+    v.styles.body.light.bold = true;
+  });
+  assert.equal(store.value.format, "passage");
+  assert.equal(data.extra, 42);
+  assert.equal(data.styles.reference.dark.color, "#112233");
+  data.styles.body.dark.size = 22;
+  await store.edit((v) => {
+    v.format = "verse";
+  });
+  await store.reload();
+  assert.equal(store.value.styles.body.dark.size, 22);
+  assert.equal(store.value.styles.body.light.bold, true);
+  assert.equal(store.value.format, "verse");
+  assert.equal(errors, 0);
+});
+
+test("05, 07, R02 mobile inline: rapid tap, all 176 verses, denied clipboard, independent later tap", async () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.innerHTML = "<p>长篇【诗119:1-176】</p><p>后文</p>";
+  const cleanup = decorateReading(root, new Popover(true), (_, show) =>
+    show("inline"),
+  )!;
+  const a = root.querySelector(".bp-ref");
+  tap(a, 0);
+  readingClick(a, 30);
+  const box = root.querySelector(".bp-inline");
+  tap(a, 120);
+  readingClick(a, 150, 2);
+  assert.equal(root.querySelector(".bp-inline"), box);
+  assert.equal(box.nextElementSibling.textContent, "后文");
+  const verses = box.querySelectorAll("p");
+  assert.equal(verses.length, 176);
+  verses[175].click();
+  let text = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: async (s: string) => {
+        text = s;
+        throw new Error("denied");
+      },
+    },
+  });
+  const copy = box.querySelector(".bp-copy");
+  copy.click();
+  await Promise.resolve();
+  assert.match(text, /^【诗119:176】 /);
+  assert.equal(copy.textContent, "请手动复制");
+  const selection = d.getSelection()!;
+  selection.selectAllChildren(verses[175]);
+  assert.ok(selection.toString().includes("119:176"));
+  selection.removeAllRanges();
+  readingClick(a, 1600);
+  assert.equal(root.querySelector(".bp-inline"), null);
+  cleanup();
+  w.close();
+});
+
+test("R03, 04–06 inline double tap, closing without focus, removal on source mode", () => {
+  const w = page(),
+    root = w.document.querySelector("main")!;
+  const pop = new Popover(true);
+  const { extension } = editorSupport(pop, (_, show) => show("inline"));
+  const doc = "【创12:1】和【来11:8】";
+  const view = new EditorView({
+    parent: root,
+    doc,
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      extension,
+    ],
+  });
+  const a = () => root.querySelector(".bp-ref");
+  assert.equal(tap(a(), 20), false);
+  assert.equal(root.querySelector(".bp-inline"), null);
+  view.focus();
+  assert.ok(tap(a(), 160));
+  assert.equal(view.hasFocus, false);
+  root.querySelector(".bp-inline .bp-close").click();
+  assert.equal(view.hasFocus, false);
+  tap(a(), 800);
+  tap(a(), 980);
+  assert.ok(root.querySelector(".bp-inline"));
+  view.dispatch({
+    effects: StateEffect.reconfigure.of([
+      markdown(),
+      editorInfoField,
+      extension,
+    ]),
+  });
+  assert.equal(root.querySelector(".bp-inline,.bp-ref"), null);
+  assert.equal(view.state.doc.toString(), doc);
+  view.destroy();
+  w.close();
+});
+
+test("11 pending choice survives restart after toggle, selecting recommendation saves recommended settings once", async () => {
+  const first = await loadPlugin();
+  first.plugin.commands.get("toggle-preview").callback();
+  first.plugin.commands.get("toggle-preview").callback();
+  first.close();
+  const next = await loadPlugin(first.local);
+  next.refs()[0].click();
+  assert.ok(next.d.querySelector("dialog"));
+  next.d.querySelector("dialog button").click();
+  next.refs()[0].click();
+  next.refs()[1].click();
+  assert.equal(next.d.querySelector("dialog"), null);
+  assert.deepEqual(next.local.get(displayKey), recommended);
+  next.close();
+});
+
+test("01, 05 editing a lookup into a link drops its widget without changing other occurrences", () => {
+  const w = page(),
+    root = w.document.querySelector("main")!;
+  const { extension, command } = editorSupport(new Popover(), (_, show) =>
+    show("inline"),
+  );
+  const ref = "【创1:1】";
+  const view = new EditorView({
+    parent: root,
+    doc: ref + " " + ref,
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      extension,
+    ],
+  });
+  command(false, fakeEditor);
+  view.dispatch({ selection: { anchor: ref.length + 1 } });
+  command(false, fakeEditor);
+  assert.equal(root.querySelectorAll(".bp-inline").length, 2);
+  view.dispatch({
+    changes: [
+      { from: 0, insert: "[" },
+      { from: ref.length, insert: "](note)" },
+    ],
+  });
+  assert.equal(root.querySelectorAll(".bp-ref").length, 1);
+  assert.equal(root.querySelectorAll(".bp-inline").length, 1);
+  view.dispatch({
+    changes: { from: 0, to: view.state.doc.length, insert: "" },
+  });
+  assert.equal(root.querySelectorAll(".bp-inline").length, 0);
+  view.destroy();
   w.close();
 });

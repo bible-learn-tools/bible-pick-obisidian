@@ -22,12 +22,12 @@ function buildBody(
   ref: ScriptureReference,
   copy: HTMLButtonElement,
   format: () => CopyFormat,
+  selected: Set<number>,
 ) {
   const body = doc.createElement("div");
   body.className = "bp-body";
   body.tabIndex = 0;
   const { rows, gaps } = lookup(ref);
-  const selected = new Set<number>();
   let revision = 0;
   const caption = () =>
     selected.size ? "复制所选（" + selected.size + "）" : "复制全部";
@@ -39,7 +39,7 @@ function buildBody(
     p.append(number, doc.createTextNode(row.text));
     p.tabIndex = 0;
     p.setAttribute("role", "checkbox");
-    p.setAttribute("aria-checked", "false");
+    p.setAttribute("aria-checked", String(selected.has(i)));
     const toggle = () => {
       revision++;
       if (!selected.delete(i)) selected.add(i);
@@ -125,6 +125,7 @@ export class Popover {
   }
   private outside = (e: Event) => {
     const target = e.target as Node;
+    if ((target as Element).closest?.(".bp-inline")) return;
     if (
       !this.inside(target) &&
       !this.temporary?.anchor.contains(target) &&
@@ -133,6 +134,7 @@ export class Popover {
       this.dismiss();
   };
   private scroll = (e: Event) => {
+    if ((e.target as Element).closest?.(".bp-inline")) return;
     if (this.inside(e.target as Node)) return;
     if (this.mobile) this.resize();
     else this.dismiss();
@@ -153,7 +155,7 @@ export class Popover {
     const { anchor, box } = panel;
     panel.observer?.disconnect();
     box.remove();
-    if (anchor.hasAttribute("aria-expanded"))
+    if (anchor.getAttribute("aria-haspopup") === "dialog")
       anchor.setAttribute("aria-expanded", "false");
     if (!this.pinned && !this.temporary) this.listen();
     else if (this.mobile) this.layout(true);
@@ -199,7 +201,7 @@ export class Popover {
     this.mark(panel);
   }
 
-  private layout(resizing = false) {
+  private layout(resizing = false, opening = false) {
     const panel = this.pinned ?? this.temporary;
     if (!panel) return;
     const win = panel.box.ownerDocument.defaultView!;
@@ -220,8 +222,8 @@ export class Popover {
     const w = right - left,
       h = bottom - top;
     if (w <= 0 || h <= 0) {
-      if (panel.pane) this.close();
-      return;
+      if (!opening && panel.pane) this.close();
+      return false;
     }
     const both = this.pinned && this.temporary;
     if (this.mobile && w < 600) {
@@ -318,9 +320,58 @@ export class Popover {
     const wasOpen = this.temporary?.anchor === anchor;
     this.dismiss();
     if (wasOpen) return;
+    this.open(anchor, ref, fromDoubleTap);
+  }
+
+  inline(anchor: HTMLElement, ref: ScriptureReference, collapse: () => void) {
+    const selected = new Set<number>();
+    const { box, body, pin, close } = this.content(
+      anchor.ownerDocument,
+      ref,
+      selected,
+    );
+    box.classList.add("bp-inline");
+    box.contentEditable = "false";
+    close.textContent = "收起";
+    close.setAttribute("aria-label", "收起");
+    close.onclick = collapse;
+    pin.title = "钉住";
+    pin.setAttribute("aria-label", pin.title);
+    pin.onclick = () => {
+      // The reference may have scrolled out of a virtualized editor.
+      const target = anchor.isConnected ? anchor : box;
+      const top = body.getBoundingClientRect().top;
+      const row = Array.from(body.children).findIndex(
+        (el) => el.getBoundingClientRect().bottom > top,
+      );
+      const offset =
+        row < 0 ? 0 : body.children[row].getBoundingClientRect().top - top;
+      try {
+        const result = this.open(target, ref, this.mobile, new Set(selected));
+        if (!result) return;
+        const next = result.body;
+        next.scrollTop = body.scrollTop;
+        if (row >= 0)
+          next.scrollTop +=
+            next.children[row].getBoundingClientRect().top -
+            next.getBoundingClientRect().top -
+            offset;
+      } catch {
+        pin.title = "钉住失败，请重试";
+        return;
+      }
+      collapse();
+    };
+    return box;
+  }
+
+  private content(
+    doc: Document,
+    ref: ScriptureReference,
+    selected: Set<number>,
+  ) {
     const box = doc.createElement("section");
-    box.className = this.mobile ? "bp-popover bp-mobile" : "bp-popover";
-    box.setAttribute("role", "dialog");
+    box.className = this.mobile ? "bp-panel bp-mobile" : "bp-panel";
     box.setAttribute("aria-label", ref.title);
     const header = doc.createElement("header"),
       group = doc.createElement("div");
@@ -344,6 +395,26 @@ export class Popover {
     close.textContent = "×";
     close.className = "bp-close";
     close.setAttribute("aria-label", "关闭经文");
+    header.append(group, copy, pin, close);
+    const body = buildBody(doc, ref, copy, this.format, selected);
+    box.append(header, body);
+    return { box, body, pin, close };
+  }
+
+  private open(
+    anchor: HTMLElement,
+    ref: ScriptureReference,
+    fromDoubleTap: boolean,
+    transfer?: Set<number>,
+  ) {
+    const doc = anchor.ownerDocument;
+    const { box, body, pin, close } = this.content(
+      doc,
+      ref,
+      transfer ?? new Set(),
+    );
+    box.classList.add("bp-popover");
+    box.setAttribute("role", "dialog");
     const panel: Panel = {
       fromDoubleTap,
       pane: this.mobile
@@ -357,20 +428,36 @@ export class Popover {
     };
     pin.onclick = () => this.toggle(panel);
     close.onclick = () => this.remove(panel, true);
-    header.append(group, copy, pin, close);
-    box.append(header, buildBody(doc, ref, copy, this.format));
-    doc.body.append(box);
-    this.temporary = panel;
-    this.mark(panel);
-    if (anchor.hasAttribute("aria-expanded"))
-      anchor.setAttribute("aria-expanded", "true");
-    const Observer = doc.defaultView?.ResizeObserver;
-    if (this.mobile && Observer) {
-      panel.observer = new Observer(this.resize);
-      if (panel.pane) panel.observer.observe(panel.pane);
-      panel.observer.observe(box);
+    if (this.doc && this.doc !== doc) this.close();
+    const previous = this.temporary;
+    try {
+      doc.body.append(box);
+      if (!box.isConnected) return;
+      const Observer = doc.defaultView?.ResizeObserver;
+      if (this.mobile && Observer) {
+        panel.observer = new Observer(this.resize);
+        if (panel.pane) panel.observer.observe(panel.pane);
+        panel.observer.observe(box);
+      }
+      this.temporary = panel;
+      this.mark(panel);
+      if (this.layout(false, true) === false || !box.isConnected) {
+        this.temporary = previous;
+        panel.observer?.disconnect();
+        box.remove();
+        return;
+      }
+    } catch (error) {
+      this.temporary = previous;
+      panel.observer?.disconnect();
+      box.remove();
+      throw error;
     }
-    this.layout();
+    if (previous) this.remove(previous);
+    if (anchor.getAttribute("aria-haspopup") === "dialog")
+      anchor.setAttribute("aria-expanded", "true");
+    if (transfer) this.toggle(panel);
     this.listen(doc);
+    return { body };
   }
 }

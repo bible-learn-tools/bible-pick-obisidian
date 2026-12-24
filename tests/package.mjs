@@ -132,6 +132,43 @@ class Setting {
   addOption() {
     return this;
   }
+  addOptions() {
+    return this;
+  }
+  setHeading() {
+    return this;
+  }
+  setLimits() {
+    return this;
+  }
+  setDynamicTooltip() {
+    return this;
+  }
+  addSlider(callback) {
+    callback(this);
+    return this;
+  }
+  addColorPicker(callback) {
+    callback(this);
+    return this;
+  }
+  addButton(callback) {
+    const button = this.container.ownerDocument.createElement("button");
+    this.container.append(button);
+    callback({
+      setButtonText(text) {
+        button.textContent = text;
+        return this;
+      },
+      setCta() {
+        return this;
+      },
+      onClick(fn) {
+        button.onclick = fn;
+      },
+    });
+    return this;
+  }
   addDropdown(callback) {
     this.container.dropdown = this;
     callback(this);
@@ -153,6 +190,19 @@ class Setting {
 const host = {
   obsidian: {
     Plugin,
+    Modal: class {
+      contentEl = document.createElement("dialog");
+      setTitle(name) {
+        this.contentEl.title = name;
+      }
+      open() {
+        document.body.append(this.contentEl);
+      }
+      close() {
+        this.contentEl.remove();
+        this.onClose();
+      }
+    },
     MarkdownRenderChild,
     Setting,
     Notice: class {},
@@ -168,6 +218,7 @@ async function boot(bundle, storage = new Map(), mobile = false, data) {
   const module = { exports: {} };
   const sandbox = {
     module,
+    document: globalThis.document,
     require(id) {
       assert.ok(Object.hasOwn(host, id));
       return host[id];
@@ -215,6 +266,7 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
   const main = doc.querySelector("main"),
     html = main.innerHTML;
   let saved;
+  const device = new Map();
   let copied;
   Object.defineProperty(w.navigator, "clipboard", {
     value: {
@@ -224,7 +276,7 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     },
   });
   for (let i = 0; i < 2; i++) {
-    const plugin = await boot(bundle, new Map(), false, saved);
+    const plugin = await boot(bundle, device, false, saved);
     plugin.tab.containerEl = doc.createElement("div");
     plugin.tab.display();
     assert.equal(
@@ -239,6 +291,12 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     });
     const [cross, long] = main.querySelectorAll(".bp-ref");
     cross.click();
+    if (!i) {
+      const classic = doc.querySelector("dialog button:last-of-type");
+      assert.equal(classic.textContent, "沿用旧版");
+      classic.click();
+    }
+    assert.equal(doc.querySelector("dialog"), null);
     assert.equal(doc.querySelectorAll(".bp-body p").length, 6);
     doc.querySelector(".bp-copy").click();
     assert.ok(copied.startsWith(i ? "【创11:30-12:3】\n" : "【创11:30】 "));
@@ -307,6 +365,7 @@ test("mobile archive: rapid reading clicks keep the temporary panel beside a pin
     anchor.dispatchEvent(event);
   }
   click(a, 0);
+  d.querySelector("dialog button:last-of-type").click();
   const pinned = d.querySelector(".bp-mobile");
   click(a, 100, 2);
   assert.ok(pinned && pinned.isConnected);
@@ -365,6 +424,8 @@ test("mobile archive: isolate reading double-click from edit and ignore compatib
         new w.MouseEvent(type, { bubbles: true, cancelable: true, detail }),
       );
     assert.equal(editing, false);
+    d.querySelector("dialog button:first-of-type").click();
+    assert.equal(d.querySelectorAll(".bp-inline").length, 1);
     assert.equal(d.querySelectorAll(".bp-mobile").length, 1);
   } finally {
     view.destroy();
@@ -401,6 +462,7 @@ test("mobile switch: refresh live editors and reading fragments, persist only fo
   const marks = () => doc.querySelectorAll(".bp-ref").length;
   assert.equal(marks(), 2);
   main.querySelector(".bp-ref").click();
+  doc.querySelector("dialog button:last-of-type").click();
   assert.ok(doc.querySelector(".bp-popover"));
   toggle();
   assert.equal(doc.querySelector(".bp-popover"), null);

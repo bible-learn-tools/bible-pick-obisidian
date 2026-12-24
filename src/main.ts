@@ -1,5 +1,6 @@
 import {
   MarkdownRenderChild,
+  Modal,
   Notice,
   Platform,
   Plugin,
@@ -10,24 +11,129 @@ import { Popover } from "./popover";
 import { editorSupport } from "./editor";
 import { decorateReading } from "./reading";
 
-import type { CopyFormat } from "./scripture";
+import {
+  SharedStore,
+  initialDisplay,
+  displayKey,
+  classic,
+  recommended,
+  type Preferences,
+  type Display,
+} from "./preferences";
+import { styleRules, styleSettings } from "./styles";
 
 const storageKey = "bible-peek:enabled";
 
 export default class BiblePeek extends Plugin {
+  private store?: SharedStore;
+  onExternalSettingsChange() {
+    return this.store?.reload();
+  }
+
   async onload() {
     const saved = await this.loadData();
-    let format: CopyFormat = saved?.format === "passage" ? "passage" : "verse";
-    const popup = new Popover(Platform.isMobile, () => format);
-    const saveFormat = async (value: string) => {
-      format = value === "passage" ? "passage" : "verse";
-      await this.saveData({ ...saved, format });
+    const sheets = new Map<Document, HTMLStyleElement>();
+    const store = (this.store = new SharedStore(
+      this,
+      ({ styles }) => {
+        const css = styleRules(styles);
+        for (const sheet of sheets.values()) sheet.textContent = css;
+      },
+      () => {
+        new Notice("经文速览配置读写失败，请检查插件设置。");
+      },
+    ));
+    await store.reload(saved ?? null);
+    const attach = (doc: Document) => {
+      if (sheets.has(doc)) return;
+      const sheet = doc.createElement("style");
+      sheet.textContent = styleRules(store.value.styles);
+      doc.head.append(sheet);
+      sheets.set(doc, sheet);
     };
-    const { extension, command, cancelTouches } = editorSupport(popup);
-    let enabled = this.app.loadLocalStorage(storageKey) !== false;
+    attach(document);
+    this.registerEvent(
+      this.app.workspace.on("window-open", (_, win) => attach(win.document)),
+    );
+    this.registerEvent(
+      this.app.workspace.on("window-close", (_, win) => {
+        sheets.get(win.document)?.remove();
+        sheets.delete(win.document);
+      }),
+    );
+    this.register(() => {
+      for (const sheet of sheets.values()) sheet.remove();
+      sheets.clear();
+    });
+    const popup = new Popover(Platform.isMobile, () => store.value.format);
+    const local = this.app.loadLocalStorage(storageKey);
+    let enabled = local !== false;
+    const previous = this.app.loadLocalStorage(displayKey);
+    // v0.2.3 may leave no trace. Absence of data is not evidence of a new install.
+    const upgraded =
+      !previous &&
+      (typeof local === "boolean" ||
+        (!saved?.styles &&
+          (saved?.format === "verse" || saved?.format === "passage")));
+    let prefs = initialDisplay(previous, upgraded ? "upgrade" : "unknown");
+    const remember = (value: Preferences) => {
+      prefs = value;
+      this.app.saveLocalStorage(displayKey, value);
+    };
+    // Keep the undecided state distinct from an old enabled flag after a restart.
+    if (!previous)
+      this.app.saveLocalStorage(displayKey, prefs ?? { pending: true });
+    let prompt: Modal | undefined;
+    const display: Display = (view, show) => {
+      if (prefs) return show(prefs[view]);
+      if (prompt || !enabled) return;
+      const modal = (prompt = new Modal(this.app));
+      modal.setTitle("选择经文展示方式");
+      const help = modal.contentEl.ownerDocument.createElement("p");
+      help.textContent =
+        "选择仅保存在本设备的当前笔记库，稍后可在设置中修改。直接关闭将保留推荐方案。";
+      modal.contentEl.append(help);
+      const choose = (value: Preferences) => {
+        remember(value);
+        modal.close();
+        show(value[view]);
+      };
+      new Setting(modal.contentEl)
+        .setName("阅读段下展开、编辑弹窗")
+        .addButton((b) =>
+          b
+            .setButtonText("使用推荐方案")
+            .setCta()
+            .onClick(() => choose(recommended)),
+        );
+      new Setting(modal.contentEl)
+        .setName("阅读和编辑均用弹窗")
+        .addButton((b) =>
+          b.setButtonText("沿用旧版").onClick(() => choose(classic)),
+        );
+      modal.onClose = () => {
+        if (prompt && !prefs && enabled) remember(recommended);
+        prompt = undefined;
+      };
+      modal.open();
+    };
+    const { extension, command, cancelTouches, collapse } = editorSupport(
+      popup,
+      display,
+    );
+    const collapseAll = (root: HTMLElement) => {
+      collapse(root);
+      for (const close of root.querySelectorAll<HTMLButtonElement>(
+        ".bp-inline .bp-close",
+      ))
+        close.click();
+    };
     const extensions = enabled ? [extension] : [];
     const fragments = new Set<() => void>();
     const dismiss = () => {
+      const modal = prompt;
+      prompt = undefined;
+      modal?.close();
       cancelTouches();
       popup.close();
     };
@@ -46,7 +152,7 @@ export default class BiblePeek extends Plugin {
       let cleanup: (() => void) | undefined;
       const refresh = () => {
         cleanup?.();
-        cleanup = enabled ? decorateReading(el, popup) : undefined;
+        cleanup = enabled ? decorateReading(el, popup, display) : undefined;
       };
       refresh();
       fragments.add(refresh);
@@ -69,6 +175,26 @@ export default class BiblePeek extends Plugin {
             .addToggle((toggle) =>
               toggle.setValue(enabled).onChange(setEnabled),
             );
+          for (const view of ["reading", "editor"] as const) {
+            new Setting(this.containerEl)
+              .setName(view === "reading" ? "阅读视图" : "实时预览")
+              .setDesc("展示方式仅保存在本设备的当前笔记库。")
+              .addDropdown((menu) =>
+                menu
+                  .addOption("inline", "段下展开")
+                  .addOption("popup", "弹窗")
+                  .setValue((prefs ?? recommended)[view])
+                  .onChange((value) => {
+                    remember({
+                      ...(prefs ?? recommended),
+                      [view]: value === "inline" ? "inline" : "popup",
+                    });
+                    popup.close();
+                    if (view === "editor") collapse();
+                    else for (const refresh of fragments) refresh();
+                  }),
+              );
+          }
           new Setting(this.containerEl)
             .setName("复制经文格式")
             .setDesc(
@@ -78,9 +204,15 @@ export default class BiblePeek extends Plugin {
               menu
                 .addOption("verse", "逐节标注")
                 .addOption("passage", "整段标注")
-                .setValue(format)
-                .onChange(saveFormat),
+                .setValue(store.value.format)
+                .onChange((value) =>
+                  store.edit((data) => {
+                    data.format = value === "passage" ? "passage" : "verse";
+                  }),
+                ),
             );
+          styleSettings(this.containerEl, store, "reference");
+          styleSettings(this.containerEl, store, "body");
         }
       })(this.app, this),
     );
@@ -90,6 +222,16 @@ export default class BiblePeek extends Plugin {
       callback: () => {
         setEnabled(!enabled);
         new Notice(enabled ? "经文速览已开启" : "经文速览已关闭");
+      },
+    });
+    this.addCommand({
+      id: "collapse-all",
+      name: "全部收起",
+      checkCallback: (checking) => {
+        const root = this.app.workspace.activeLeaf?.view.containerEl;
+        if (!root || !enabled) return false;
+        if (!checking) collapseAll(root);
+        return true;
       },
     });
     this.addCommand({

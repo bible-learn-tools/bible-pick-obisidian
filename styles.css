@@ -1,15 +1,18 @@
+.bp-sample .bp-ref,
 .markdown-rendered .bp-ref,
 .cm-content .bp-ref {
-  color: var(--text-accent);
-  text-decoration: underline dashed;
+  color: var(--bp-ref-color, var(--text-accent));
+  background-color: var(--bp-ref-bg, transparent);
+  font-weight: var(--bp-ref-weight, inherit);
+  font-style: var(--bp-ref-style, inherit);
+  text-decoration: var(--bp-ref-underline, underline dashed);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.25em;
   cursor: pointer;
   border-radius: 3px;
 }
-.bp-ref:hover,
-.bp-ref[aria-expanded="true"] {
-  background: var(--background-modifier-hover);
+.bp-ref:is(:hover, [aria-expanded="true"]) {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .bp-ref:focus-visible {
   outline: 2px solid var(--interactive-accent);
@@ -18,20 +21,30 @@
   position: fixed;
   z-index: var(--layer-popover, 40);
   width: min(430px, calc(100vw - 20px));
+  box-shadow: var(--shadow-l, 0 6px 24px #0002);
+}
+.bp-inline {
+  margin-block: 0.6em;
+  max-width: 100%;
+  white-space: normal;
+}
+.bp-inline .bp-body {
+  max-height: min(45vh, 32em);
+}
+.bp-panel {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   color: var(--text-normal);
-  box-shadow: var(--shadow-l, 0 6px 24px #0002);
   border-radius: var(--radius-l, 12px);
   overflow: hidden;
   user-select: text;
   -webkit-user-select: text;
   font-family: var(--font-interface);
 }
-.bp-popover header {
+.bp-panel header {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -39,11 +52,11 @@
   padding: 13px 14px 12px 18px;
   border-bottom: 1px solid var(--background-modifier-border);
 }
-.bp-popover header div {
+.bp-panel header div {
   flex: 1;
   min-width: 0;
 }
-.bp-popover strong {
+.bp-panel strong {
   display: block;
   overflow: auto;
   max-height: 3.2em;
@@ -52,50 +65,58 @@
   line-height: 1.5;
   color: var(--text-accent);
 }
-.bp-popover small {
+.bp-panel small {
   font-size: 12px;
   color: var(--text-muted);
 }
-.bp-popover button {
+.bp-panel button {
   font-size: 13px;
   white-space: nowrap;
 }
-.bp-popover button.bp-close {
+.bp-panel button.bp-close {
   font-size: 21px;
   padding: 0 8px;
   box-shadow: none;
   background: transparent;
   color: var(--text-muted);
 }
-.bp-popover .bp-close:hover {
+.bp-panel .bp-close:hover {
   background: var(--background-modifier-hover);
 }
-.bp-popover .bp-body {
+:is(.bp-panel, .bp-sample) .bp-body {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 14px 18px 18px;
-  font: var(--font-text-size, 16px) / 1.85 var(--font-text);
+  color: var(--bp-text, var(--text-normal));
+  font-family: var(--font-text);
+  font-style: var(--bp-style, normal);
+  font-weight: var(--bp-weight, normal);
+  font-size: var(--bp-size, var(--font-text-size, 16px));
+  line-height: var(--bp-spacing, 1.85);
+  background: var(--bp-bg, transparent);
+  border-left: var(--bp-line, none);
 }
-.bp-popover p {
+:is(.bp-panel, .bp-sample) .bp-body p {
   margin: 0 0 0.55em;
   white-space: pre-wrap;
 }
-.bp-popover p:last-child {
+:is(.bp-panel, .bp-sample) .bp-body p:last-child {
   margin: 0;
 }
-.bp-popover p span {
-  color: var(--text-accent);
+:is(.bp-panel, .bp-sample) .bp-body p span {
+  display: var(--bp-number, inline);
+  color: var(--bp-number-color, var(--text-accent));
   margin-right: 0.65em;
-  font: 500 0.78em var(--font-interface);
+  font: 500 var(--bp-number-size, 0.78em) var(--font-interface);
   font-variant-numeric: tabular-nums;
 }
-.bp-popover .bp-pin {
+.bp-panel .bp-pin {
   color: var(--text-muted);
   padding: 0 6px;
   background: transparent;
   box-shadow: none;
 }
-.bp-popover .bp-pin svg {
+.bp-panel .bp-pin svg {
   width: 17px;
   height: 17px;
   display: block;
@@ -106,40 +127,60 @@
   fill: none;
   transform: rotate(32deg);
 }
-.bp-popover .bp-pin[aria-pressed="true"] {
+.bp-panel .bp-pin[aria-pressed="true"] {
   color: var(--text-accent);
   background: var(--background-modifier-hover);
 }
-.bp-popover .bp-pin[aria-pressed="true"] svg {
+.bp-panel .bp-pin[aria-pressed="true"] svg {
   transform: none;
   fill: currentColor;
 }
 .bp-popover.bp-pinned {
   border-color: var(--text-accent);
 }
-.bp-popover .bp-body p {
+.bp-panel .bp-body p {
   cursor: pointer;
   border-radius: 5px;
   margin-inline: -7px;
   padding: 3px 7px;
 }
-.bp-popover .bp-body p:hover {
+.bp-panel .bp-body p:hover {
   background: var(--background-modifier-hover);
 }
-.bp-popover .bp-body p[aria-checked="true"] {
+.bp-panel .bp-body p[aria-checked="true"] {
   background: color-mix(in srgb, var(--text-accent) 13%, transparent);
   box-shadow: inset 3px 0 var(--text-accent);
 }
-.bp-popover :focus-visible {
+.bp-panel :focus-visible {
   outline: 2px solid var(--text-accent);
 }
+.bp-inline button.bp-close {
+  font-size: 13px;
+}
+.bp-inline header {
+  flex-wrap: wrap;
+}
+.bp-sample {
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+.bp-sample .bp-ref {
+  cursor: default;
+}
+.bp-sample ~ details > summary {
+  cursor: pointer;
+  padding-block: 0.75em;
+}
 @media (max-width: 390px) {
-  .bp-popover header {
+  .bp-panel header {
     flex-wrap: wrap;
     gap: 6px;
     padding: 8px 10px;
   }
-  .bp-popover header div {
+  .bp-panel header div {
     min-width: 90px;
   }
 }

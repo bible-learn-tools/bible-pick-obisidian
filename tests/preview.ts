@@ -4,18 +4,26 @@ import { editorInfoField, editorLivePreviewField } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
+import type { Display } from "../src/preferences";
 const mobile = location.search === "?mobile";
 const pop = new Popover(mobile, () =>
   document.querySelector("select")!.value === "passage" ? "passage" : "verse",
 );
-decorateReading(document.querySelector("article")!, pop);
+const display: Display = (view, show) =>
+  show(
+    document.querySelector<HTMLSelectElement>("#" + view)!.value === "inline"
+      ? "inline"
+      : "popup",
+  );
+decorateReading(document.querySelector("article")!, pop, display);
+const support = editorSupport(pop, display);
 const view = new EditorView({
   parent: document.querySelector("main")!,
   extensions: [
     markdown(),
     editorInfoField,
     editorLivePreviewField,
-    editorSupport(pop).extension,
+    support.extension,
     EditorView.lineWrapping,
   ],
   doc: "神让亚伯兰离开什么？【创12:1】 对照【来11:8】\n跨章【创11:30-12:3】 和长篇【诗119:1-176】\n不命中【创12:21】与 `【约3:16】`。",
@@ -23,6 +31,19 @@ const view = new EditorView({
 const button = (id: string) =>
   document.querySelector<HTMLButtonElement>("#" + id)!;
 button("theme").onclick = () => document.body.classList.toggle("dark");
+button("collapse").onclick = () => {
+  support.collapse();
+  for (const close of document.querySelectorAll<HTMLButtonElement>(
+    "article .bp-inline .bp-close",
+  ))
+    close.click();
+};
+for (const id of ["reading", "editor"]) {
+  document.getElementById(id)!.onchange = () => {
+    pop.close();
+    button("collapse").click();
+  };
+}
 button("mode").textContent = mobile ? "切换到桌面端" : "切换到移动端";
 button("mode").onclick = () => (location.search = mobile ? "" : "?mobile");
 if (mobile) {
@@ -52,7 +73,7 @@ if (mobile) {
       if (i === 0) view.focus();
     }
     const title = document.querySelector(
-      ".bp-popover:not(.bp-pinned) strong",
+      ".bp-popover:not(.bp-pinned) strong, main .bp-inline strong",
     )?.textContent;
     document.querySelector("output")!.textContent = title
       ? "已打开 " + title

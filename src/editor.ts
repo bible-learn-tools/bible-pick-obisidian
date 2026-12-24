@@ -7,9 +7,16 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { parse, references } from "./scripture";
+import { parse } from "./scripture";
 import type { Popover } from "./popover";
 import { doubleTap } from "./gestures";
+import { popupOnly, type Display } from "./preferences";
+import {
+  editorReferences,
+  passages,
+  collapsePassages,
+  togglePassage,
+} from "./inline-editor";
 
 function live(view: EditorView) {
   return !!view.state.field(editorLivePreviewField, false);
@@ -17,7 +24,6 @@ function live(view: EditorView) {
 function marks(view: EditorView) {
   const out = new RangeSetBuilder<Decoration>();
   if (!live(view)) return out.finish();
-  const tree = syntaxTree(view.state);
   let last = -1;
   for (const range of view.visibleRanges) {
     for (let pos = range.from; pos <= range.to; ) {
@@ -26,49 +32,18 @@ function marks(view: EditorView) {
       if (line.from <= last) continue;
       last = line.from;
       if (!line.text.includes("【")) continue;
-      const excluded = [
-        ...line.text.matchAll(
-          /\[\[[^\n]*?\]\]|\[[^\]\n]*\](?:\([^)]*\)|\[[^\]]*\])|\x60+[^\x60]*\x60+/g,
-        ),
-      ];
-      for (const hit of references(line.text)) {
-        const from = line.from + hit.from,
-          to = line.from + hit.to;
-        if (
-          excluded.some(
-            (m) => m.index! < hit.to && m.index! + m[0].length > hit.from,
-          )
-        )
-          continue;
-        let blocked = false;
-        tree.iterate({
+      for (const { from, to, ref } of editorReferences(view.state, line)) {
+        out.add(
           from,
           to,
-          enter(node) {
-            if (
-              node.from < to &&
-              node.to > from &&
-              /code|link|url|frontmatter|metadata|comment|math|image|embed|yaml/i.test(
-                node.name,
-              )
-            ) {
-              blocked = true;
-              return false;
-            }
-          },
-        });
-        if (!blocked)
-          out.add(
-            from,
-            to,
-            Decoration.mark({
-              class: "bp-ref",
-              attributes: {
-                "data-bp-from": String(from),
-                "data-bp-raw": hit.ref.raw,
-              },
-            }),
-          );
+          Decoration.mark({
+            class: "bp-ref",
+            attributes: {
+              "data-bp-from": String(from),
+              "data-bp-raw": ref.raw,
+            },
+          }),
+        );
       }
     }
   }
@@ -77,10 +52,25 @@ function marks(view: EditorView) {
 function anchorFor(event: MouseEvent) {
   return (event.target as Element).closest<HTMLElement>(".bp-ref[data-bp-raw]");
 }
-export function editorSupport(popup: Popover) {
+export function editorSupport(popup: Popover, display: Display = popupOnly) {
   // On mobile, compatibility mousedown events cannot identify a real mouse.
   const pressEvent = popup.mobile ? "pointerdown" : "mousedown";
   const views = new Set<EditorView>();
+  function activate(view: EditorView, anchor: HTMLElement, touch = false) {
+    const ref = parse(anchor.dataset.bpRaw!);
+    if (!ref) return;
+    display("editor", (mode) => {
+      if (
+        !views.has(view) ||
+        !live(view) ||
+        !anchor.isConnected ||
+        anchor.dataset.bpRaw !== ref.raw
+      )
+        return;
+      if (mode === "inline") togglePassage(view, popup, anchor, ref);
+      else popup.show(anchor, ref, touch);
+    });
+  }
   const gestures = new Set<ReturnType<typeof doubleTap>>();
   const extension = ViewPlugin.fromClass(
     class {
@@ -98,10 +88,7 @@ export function editorSupport(popup: Popover) {
               !live(view) ||
               view.compositionStarted ||
               !view.state.selection.main.empty,
-            (anchor) => {
-              const ref = parse(anchor.dataset.bpRaw!);
-              if (ref) popup.show(anchor, ref, true);
-            },
+            (anchor) => activate(view, anchor, true),
           );
           gestures.add(this.taps);
         }
@@ -155,11 +142,8 @@ export function editorSupport(popup: Popover) {
           return;
         const a = anchorFor(e);
         if (!a || !live(this.view)) return;
-        const ref = parse(a.dataset.bpRaw!);
-        if (ref) {
-          e.stopPropagation();
-          popup.show(a, ref);
-        }
+        e.stopPropagation();
+        activate(this.view, a);
       };
       update(update: ViewUpdate) {
         const changed =
@@ -222,13 +206,17 @@ export function editorSupport(popup: Popover) {
       if (!anchor) continue;
       const ref = parse(anchor.dataset.bpRaw!);
       if (!ref) continue;
-      if (!checking) popup.show(anchor, ref);
+      if (!checking) activate(view, anchor);
       return true;
     }
     return false;
   }
   return {
-    extension,
+    extension: [passages, extension],
+    collapse: (root?: HTMLElement) => {
+      for (const view of views)
+        if (!root || root.contains(view.dom)) collapsePassages(view);
+    },
     command,
     cancelTouches: () => {
       for (const taps of gestures) taps.cancel();
