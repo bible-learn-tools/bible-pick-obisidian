@@ -243,7 +243,7 @@
   min-height: 0;
   overflow-anchor: none;
 }
-.bp-controls {
+.bp-nav {
   display: flex;
   flex: none;
   gap: 4px;
@@ -251,14 +251,14 @@
   border-top: 1px solid var(--background-modifier-border);
   overflow-x: auto;
 }
-.bp-controls button {
+.bp-nav button {
   flex: 1 0 auto;
   padding-inline: 5px;
 }
-.bp-controls button:disabled {
+.bp-nav button:disabled {
   opacity: 0.45;
 }
-.bp-mobile .bp-controls button {
+.bp-mobile .bp-nav button {
   min-height: 44px;
 }
 :is(.bp-panel, .bp-sample) .bp-extended p.bp-original {
@@ -326,7 +326,7 @@
   min-height: 44px;
 }
 .bp-panel.bp-compact header,
-.bp-panel.bp-compact .bp-controls {
+.bp-panel.bp-compact .bp-nav {
   padding-block: 2px;
 }
 .bp-compact header small {
@@ -346,4 +346,79 @@
 .bp-panel .bp-extended p.bp-original[aria-checked="true"]:focus-visible {
   outline-style: double;
   outline-width: 3px;
+}
+.bp-panel .bp-controls:not([hidden]) {
+  display: contents;
+}
+.bp-panel button[hidden],
+.bp-panel .bp-controls[hidden],
+.bp-choosing :is(.bp-body, .bp-nav, .bp-copy, .bp-more) {
+  display: none;
+}
+.bp-panel button.bp-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+  background: transparent;
+  color: var(--text-accent);
+  border: 0;
+  box-shadow: none;
+}
+.bp-title::after {
+  content: "▾";
+  font-size: 12px;
+}
+.bp-title:hover strong {
+  text-decoration: underline;
+}
+.bp-nav :is(.bp-whole, .bp-return) {
+  color: var(--text-accent);
+}
+.bp-picker {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bp-picker > div {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bp-picker :is(input, select) {
+  font: 14px var(--font-interface);
+  flex: 1 1 6em;
+  min-width: 0;
+}
+.bp-picker small:empty {
+  display: none;
+}
+.bp-picker .bp-chapters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  max-height: min(28vh, 15em);
+  overflow-y: auto;
+}
+.bp-chapters button {
+  padding-inline: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.bp-picker .bp-go,
+.bp-chapters button[aria-pressed="true"] {
+  background: var(--interactive-accent, var(--text-accent));
+  color: var(--text-on-accent, white);
+}
+.bp-mobile .bp-picker :is(input, select, button) {
+  min-height: 44px;
+  font-size: 16px;
 }

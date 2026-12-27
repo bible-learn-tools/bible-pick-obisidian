@@ -1,4 +1,10 @@
-import { label, type CopyFormat, type ScriptureReference } from "./scripture";
+import { picker } from "./picker";
+import {
+  chapterReference,
+  label,
+  type CopyFormat,
+  type ScriptureReference,
+} from "./scripture";
 
 import { copyControls } from "./copy";
 import { PassageContext } from "./context";
@@ -77,6 +83,66 @@ function buildBody(
   box.append(body);
   const updateCopy = copyControls(box, ctx, copy, format, options, save);
   const { before, after } = options;
+  const title = box.querySelector<HTMLButtonElement>(".bp-title")!;
+  const heading = title.querySelector("strong")!;
+  const nav = doc.createElement("div");
+  nav.className = "bp-nav";
+  box.append(nav);
+  const enabled = options.enabled;
+  let selection: HTMLElement | undefined;
+  function showPicker() {
+    if (selection) return;
+    const cancel = () => {
+      if (!ctx.chapter)
+        return box.querySelector<HTMLButtonElement>(".bp-close")!.click();
+      hidePicker();
+      layout();
+      title.focus({ preventScroll: true });
+    };
+    selection = picker(
+      doc,
+      ctx.active.book,
+      ctx.chapter,
+      (ref) => {
+        ctx.navigate(ref);
+        refresh();
+        title.focus({ preventScroll: true });
+      },
+      cancel,
+    );
+    box.append(selection);
+    box.classList.add("bp-choosing");
+    title.setAttribute("aria-expanded", "true");
+    if (box.isConnected) {
+      layout();
+      // Keep the selected chapter in view without moving the surrounding note.
+      const grid = selection.querySelector<HTMLElement>(".bp-chapters")!;
+      const selected = grid.querySelector<HTMLElement>(
+        '[aria-pressed="true"]',
+      )!;
+      grid.scrollTop =
+        selected.getBoundingClientRect().top -
+        grid.getBoundingClientRect().top -
+        grid.clientHeight / 2;
+      selection.tabIndex = -1;
+      selection.focus({ preventScroll: true });
+    }
+  }
+  function hidePicker() {
+    selection?.remove();
+    selection = undefined;
+    box.classList.remove("bp-choosing");
+    title.setAttribute("aria-expanded", "false");
+  }
+  function refresh() {
+    hidePicker();
+    render();
+    body.scrollTop = 0;
+    nav.scrollLeft = 0;
+    layout();
+  }
+  title.onclick = showPicker;
+
   const controls = doc.createElement("div");
   controls.className = "bp-controls";
   function button(name: string, text: string, action: () => void) {
@@ -84,7 +150,6 @@ function buildBody(
     b.className = "bp-" + name;
     b.textContent = text;
     b.onclick = action;
-    controls.append(b);
     return b;
   }
   function extend(before: number, after: number) {
@@ -104,33 +169,82 @@ function buildBody(
     layout();
     restore(body, point, before ? point.top : undefined);
   }
+  const whole = button("whole", "查看整章", () => {
+    ctx.navigate(chapterReference(ctx.active.book, [ctx.chapter]));
+    refresh();
+  });
+  const prevChapter = button("prev-chapter", "上一章", () => {
+    ctx.turn(-1);
+    refresh();
+  });
+  const nextChapter = button("next-chapter", "下一章", () => {
+    ctx.turn(1);
+    refresh();
+  });
+  const back = button("return", "返回原引用", () => {
+    ctx.returnToOrigin();
+    refresh();
+  });
+  nav.append(whole, prevChapter, nextChapter, back);
   const previous = button("before", "↑ 前 " + before + " 条", () =>
     extend(before, 0),
   );
   const next = button("after", "↓ 后 " + after + " 条", () => extend(0, after));
-  if (options.navigation !== "reset")
-    button("locate", "定位原文", () =>
-      restore(body, {
-        key: ctx.key(ctx.original.rows[0]),
-        offset: 0,
-        scroll: 0,
-      }),
-    );
-  if (options.navigation !== "locate")
-    button("reset", "重置范围", () => {
-      ctx.reset();
-      render();
-      layout();
-      body.scrollTop = 0;
-    });
-  if (options.enabled) box.append(controls);
+  const locate =
+    options.navigation === "reset"
+      ? null
+      : button("locate", "定位原文", () =>
+          restore(body, {
+            key: ctx.originals.values().next().value,
+            offset: 0,
+            scroll: 0,
+          }),
+        );
+  const reset =
+    options.navigation === "locate"
+      ? null
+      : button("reset", "重置范围", () => {
+          ctx.reset();
+          render();
+          layout();
+          body.scrollTop = 0;
+        });
+  if (enabled) {
+    controls.append(previous, next);
+    if (locate) controls.append(locate);
+    if (reset) controls.append(reset);
+    nav.append(controls);
+  }
 
   function render() {
     const { rows, gaps } = ctx.current;
+    heading.textContent = ctx.active.title;
+    box.setAttribute("aria-label", ctx.active.title);
+    const chapter = ctx.active.kind === "chapters";
+    whole.hidden = chapter;
+    prevChapter.hidden = nextChapter.hidden = !chapter;
+    prevChapter.disabled = !ctx.neighbor(-1);
+    nextChapter.disabled = !ctx.neighbor(1);
+    back.hidden = ctx.atOrigin;
+    previous.hidden = next.hidden = chapter;
+    if (reset) reset.hidden = chapter;
+    if (locate) {
+      const first = ctx.originals.values().next().value;
+      locate.hidden = chapter
+        ? ctx.ref.kind !== "verses" ||
+          !rows.some((row) => ctx.key(row) === first)
+        : !ctx.atOrigin;
+    }
+    if (ctx.active.kind === "book") showPicker();
     updateCopy();
     previous.disabled = !ctx.canPrepend;
     next.disabled = !ctx.canAppend;
-    body.classList.toggle("bp-extended", ctx.extended);
+    const highlight = rows.some((row) => ctx.originals.has(ctx.key(row)));
+    body.classList.toggle(
+      "bp-extended",
+      highlight &&
+        (ctx.extended || (!ctx.atOrigin && ctx.ref.kind === "verses")),
+    );
     const fragment = doc.createDocumentFragment();
     for (const row of rows) {
       const p = doc.createElement("p"),
@@ -238,7 +352,7 @@ export class Popover {
   };
   private key = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.isComposing) return;
-    if ((e.target as Element).closest?.(".bp-copy-menu")) return;
+    if ((e.target as Element).closest?.(".bp-copy-menu, .bp-picker")) return;
     e.preventDefault();
     e.stopPropagation();
     this.remove(this.temporary ?? this.pinned!, true);
@@ -473,7 +587,12 @@ export class Popover {
       edition = doc.createElement("small");
     heading.textContent = ref.title;
     edition.textContent = "和合本";
-    group.append(heading, edition);
+    const title = doc.createElement("button");
+    title.className = "bp-title";
+    title.title = "选择书卷、章、节";
+    title.setAttribute("aria-expanded", "false");
+    title.append(heading);
+    group.append(title, edition);
     const copy = doc.createElement("button"),
       pin = doc.createElement("button"),
       close = doc.createElement("button");

@@ -23,17 +23,46 @@ import {
   initialDisplay,
   SharedStore,
 } from "../src/preferences";
-import { parse, references, label, lookup, formatCopy } from "../src/scripture";
+import { copyText } from "../src/copy";
+import {
+  index,
+  parseLocation,
+  parse,
+  references,
+  label,
+  lookup,
+  formatCopy,
+} from "../src/scripture";
 import { PassageContext } from "../src/context";
 import { books } from "../data/bible.json";
 const ref = (s: string) => parse("【" + s + "】")!;
 const labels = (s: string) => lookup(ref(s)).rows.map(label);
+test("v0.4.1 05c: a book requires no text and a chapter sequence decodes only visited pages", () => {
+  const ps = index("PSA");
+  const book = new PassageContext(ref("诗篇"));
+  assert.equal(book.current.rows.length, 0);
+  assert.equal(ps.positions.size, 0);
+  const sequence = new PassageContext(ref("诗1-150"), 3, 3);
+  assert.equal(sequence.current.rows.length, 6);
+  assert.equal(ps.positions.size, 6);
+  sequence.turn(1);
+  assert.equal(ps.positions.size, 18);
+  sequence.turn(-1);
+  assert.equal(ps.positions.size, 18);
+  // Enter the second half of a merged row before accessing its starting chapter.
+  const john = new PassageContext(ref("约8"));
+  assert.equal(label(john.current.rows[0]), "7:53–8:1");
+  assert.equal(john.current.rows[0], lookup(ref("约7")).rows.at(-1));
+});
+
 test("66 books, every full name, alias and every indexed verse", () => {
   assert.equal(Object.keys(books).length, 66);
   let verses = 0;
   for (const [id, b] of Object.entries(books)) {
     for (const a of [b.name, ...b.short]) assert.equal(ref(a + "1:1").book, id);
-    for (const [ch, a, z, txt, endChapter = ch] of JSON.parse(b.rows)) {
+    for (const [ch, a, z, txt, endChapter = ch] of b.chunks.flatMap((chunk) =>
+      JSON.parse(chunk.rows),
+    )) {
       for (let c = ch; c <= endChapter; c++) {
         for (
           let v = c === ch ? a : 1;
@@ -96,7 +125,6 @@ test("invalid, incomplete and reversed ranges are not partially matched", () => 
     "创12:3-1",
     "创12:1-11:31",
     "创12:1,0",
-    "创12",
     "创1 2:1",
     "创12:1,21",
     "周会12:1",
@@ -157,7 +185,7 @@ test("reading DOM, exclusions, switching, clipboard, Escape, outside, cleanup", 
   Object.defineProperty(w.navigator, "clipboard", {
     value: { writeText: (s: string) => (copied = s) },
   });
-  box().querySelector("button").click();
+  box().querySelector(".bp-copy").click();
   assert.match(copied, /^【来11:8】 亚伯拉罕/);
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
   assert.ok(!box());
@@ -1918,4 +1946,441 @@ test("v0.4.0 01b: short inline prepend compensates note scroll without closing a
   assert.ok(!d.querySelector(".bp-popover"));
   cleanup();
   w.close();
+});
+
+test("v0.4.1 05a/b, 05-1a: longest aliases, chapter numbers, single-chapter books and invalid groups", () => {
+  for (const [source, expected] of [
+    ["创12", [12]],
+    ["创世记第1章", [1]],
+    ["创世记第一章", [1]],
+    ["诗篇第二十三篇", [23]],
+    ["诗篇第一百五十篇", [150]],
+    ["创1-3", [1, 2, 3]],
+    ["创世记1-3章", [1, 2, 3]],
+    ["诗篇1-5篇", [1, 2, 3, 4, 5]],
+    ["创1、3、5章", [1, 3, 5]],
+    ["创 1—3, 5，7～9", [1, 2, 3, 5, 7, 8, 9]],
+    ["创3,1,3,5,1-3", [3, 1, 5, 2]],
+    ["约第三章", [3]],
+    ["约翰福音第三章", [3]],
+  ] as const) {
+    const r = ref(source);
+    assert.equal(r.kind, "chapters", source);
+    assert.deepEqual(r.chapters, expected, source);
+  }
+  for (const [i, n] of [..."一二三"].entries()) {
+    assert.equal(ref("约" + n).kind, "book");
+    assert.equal(ref("约" + n).book, i + 1 + "JN");
+    assert.equal(ref("约" + n + "1").book, i + 1 + "JN");
+    assert.equal(ref("约" + (i + 1)).book, "JHN");
+    assert.equal(ref("约" + (i + 1)).kind, "chapters");
+  }
+  for (const name of ["俄", "门", "约二", "约三", "犹"]) {
+    assert.equal(ref(name).kind, "book");
+    const single = new PassageContext(ref(name + "1"));
+    assert.ok(single.current.rows.length > 3);
+    assert.equal(single.neighbor(1), undefined);
+    assert.equal(single.neighbor(-1), undefined);
+    assert.equal(ref(name + "3"), null);
+    assert.deepEqual(labels(name + "1:3"), ["1:3"]);
+  }
+  for (const s of [
+    "创十二",
+    "创51",
+    "创3-1",
+    "创12:",
+    "创0",
+    "创1 2",
+    "创1-3,51",
+    "创1,",
+    "创1-",
+    "创1,2:3",
+    "创12：",
+    "诗151",
+    "创1\n章",
+    "创50:25-出1:3",
+    "创50-出2",
+    "创12:1；来11:8",
+  ])
+    assert.deepEqual([...references("【" + s + "】")], [], s);
+  assert.deepEqual(labels("创1:1,3,5"), ["1:1", "1:3", "1:5"]);
+  for (const [id, book] of Object.entries(books)) {
+    for (const name of [book.name, ...book.short]) {
+      assert.equal(ref(name).book, id);
+      assert.equal(ref(name).kind, "book");
+    }
+    for (let n = 1; n <= book.lengths.length; n++) {
+      const ctx = new PassageContext(ref(book.name + n));
+      assert.equal(ctx.chapter, n);
+      assert.ok(ctx.current.rows.length);
+      assert.deepEqual(
+        lookup(parse(copyText(ctx, "chapter", "passage", "citation"))!).rows,
+        ctx.current.rows,
+      );
+    }
+  }
+});
+
+test("v0.4.1 05a, 07-2a, Ra: reading and Live Preview mark the same groups, exclude links, code and source", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const good = [
+    "创12",
+    "创世记第一章",
+    "诗篇第二十三篇",
+    "创1-3,5",
+    "创1:1,3",
+    "约一",
+    "约二",
+    "约三",
+    "约1",
+    "约2",
+    "约3",
+    "犹",
+    "犹1",
+    "犹1:3",
+    "创50:25-26",
+    "出1:1-3",
+  ].map((s) => "【" + s + "】");
+  const doc =
+    good.join("") +
+    " 创12 【创12:】【创十二】【创51】【犹3】【创50-出2】【创50:25-出1:3】【创12:1；来11:8】";
+  const pop = new Popover();
+  root.innerHTML =
+    "<p>" +
+    doc +
+    "</p><code>【创1】</code><a>【诗篇】</a><div class='metadata-container'>【约三】</div>";
+  const cleanup = decorateReading(root, pop, (_, show) => show("inline"))!;
+  const marked = () =>
+    Array.from(root.querySelectorAll(".bp-ref"), (el) => el.textContent);
+  assert.deepEqual(marked(), good);
+  const refs = root.querySelectorAll(".bp-ref");
+  refs[refs.length - 2].click();
+  refs[refs.length - 1].click();
+  assert.deepEqual(
+    [...root.querySelectorAll(".bp-inline strong")].map((el) => el.textContent),
+    ["创世记 50:25-26", "出埃及记 1:1-3"],
+  );
+  cleanup();
+  root.replaceChildren();
+  for (const live of [true, false]) {
+    const support = editorSupport(pop);
+    const view = new EditorView({
+      parent: root,
+      doc: doc + "\n\x60【创12】\x60 [【诗篇】](url) [[a|【约三】]]",
+      extensions: [
+        markdown(),
+        editorInfoField,
+        ...(live ? [editorLivePreviewField] : []),
+        support.extension,
+      ],
+    });
+    assert.deepEqual(marked(), live ? good : []);
+    if (live) {
+      assert.ok(support.command(false, fakeEditor));
+      assert.equal(
+        d.querySelector(".bp-panel strong").textContent,
+        "创世记 第12章",
+      );
+      d.querySelector(".bp-next-chapter").click();
+      assert.equal(
+        d.querySelector(".bp-panel strong").textContent,
+        "创世记 第13章",
+      );
+    }
+    view.destroy();
+  }
+  w.close();
+});
+
+test("v0.4.1 06-1a: chooser handles bare locations, chapter and verse selection, composition and cancel", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.textContent = "【诗篇】 创12";
+  const pop = new Popover();
+  const cleanup = decorateReading(root, pop)!;
+  root.querySelector(".bp-ref").click();
+  const q = (s: string) => d.querySelector(s);
+  const count = (s: string) => d.querySelectorAll(s).length;
+  const enter = (value: string, isComposing = false) => {
+    const el = q(".bp-picker input");
+    el.value = value;
+    el.dispatchEvent(
+      new w.KeyboardEvent("keydown", {
+        bubbles: true,
+        key: "Enter",
+        isComposing,
+      }),
+    );
+  };
+  assert.equal(count(".bp-body p"), 0);
+  assert.equal(count(".bp-chapters button"), 150);
+  assert.ok(q(".bp-copy").disabled);
+  enter("创12", true);
+  assert.equal(count(".bp-chapters button"), 150);
+  enter("创");
+  assert.equal(count(".bp-chapters button"), 50);
+  enter("创12:");
+  assert.ok(q(".bp-picker small").textContent);
+  enter("创12");
+  assert.equal(count(".bp-body p"), 20);
+  q(".bp-title").click();
+  enter("创12:3");
+  assert.equal(q(".bp-body p span").textContent, "12:3");
+  q(".bp-title").click();
+  enter("创12:1-5");
+  assert.equal(count(".bp-body p"), 5);
+  q(".bp-title").click();
+  q(".bp-picker input").dispatchEvent(
+    new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  assert.equal(count(".bp-body p"), 5);
+  assert.equal(count(".bp-picker"), 0);
+  q(".bp-title").click();
+  enter("【约翰福音】");
+  q(".bp-chapters button:nth-child(5)").click();
+  const verse = q('[aria-label="经节"]');
+  assert.equal(verse.options[4].disabled, true);
+  verse.value = "5";
+  verse.dispatchEvent(new w.Event("change"));
+  q(".bp-go").click();
+  assert.equal(q(".bp-title strong").textContent, "约翰福音 5:5");
+  q(".bp-return").click();
+  assert.equal(count(".bp-chapters button"), 150);
+  enter("119");
+  assert.equal(count(".bp-body p"), 176);
+  assert.equal(q(".bp-body p:last-child span").textContent, "119:176");
+  assert.equal(parseLocation("12:3", "GEN")?.raw, "【创世记12:3】");
+  pop.close();
+  cleanup();
+  w.close();
+});
+
+test("v0.4.1 06-2a: sequence order and bounds, button-only paging, pin transfer and initial scope", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.textContent = "【创1,3,5】【创12:1】";
+  const pop = new Popover(
+    true,
+    undefined,
+    readContext({ automatic: true, autoBefore: 1, autoAfter: 1 }),
+  );
+  const cleanup = decorateReading(root, pop, (_, show) => show("inline"))!;
+  const [a, b] = root.querySelectorAll(".bp-ref");
+  a.click();
+  b.click();
+  const [first, other] = root.querySelectorAll(".bp-inline");
+  const step = (box: Element, part: string) =>
+    box.querySelector(".bp-" + part).click();
+  const title = (box: Element) => box.querySelector("strong").textContent;
+  assert.ok(first.querySelector(".bp-prev-chapter").disabled);
+  assert.equal(first.querySelectorAll("p").length, 31);
+  for (const [btn, ch] of [
+    ["next-chapter", 3],
+    ["next-chapter", 5],
+    ["prev-chapter", 3],
+  ] as const) {
+    first.querySelector(".bp-body").scrollTop = 123;
+    step(first, btn);
+    assert.equal(first.querySelector(".bp-body").scrollTop, 0);
+    assert.equal(title(first), "创世记 第" + ch + "章");
+    if (ch === 5) assert.ok(first.querySelector(".bp-next-chapter").disabled);
+  }
+  touch(first, "touchstart", 0, 12);
+  touch(first, "touchmove", 30, 250);
+  touch(first, "touchend", 60, 250);
+  assert.equal(title(first), "创世记 第3章");
+  step(other, "after");
+  other.querySelector("p:last-child").click();
+  step(other, "whole");
+  assert.equal(other.querySelector(".bp-locate").hidden, false);
+  step(other, "locate");
+  assert.equal(other.querySelectorAll("p").length, 20);
+  step(other, "next-chapter");
+  assert.equal(other.querySelector(".bp-locate").hidden, true);
+  step(other, "pin");
+  const pin = d.querySelector(".bp-pinned");
+  assert.equal(title(pin), "创世记 第13章");
+  step(pin, "return");
+  assert.equal(title(pin), "创世记 12:1");
+  assert.deepEqual(
+    [...pin.querySelectorAll("p span")].map((el) => el.textContent),
+    ["11:32", "12:1", "12:2"],
+  );
+  assert.equal(pin.querySelector(".bp-copy").textContent, "复制所选（1）");
+  assert.equal(title(first), "创世记 第3章");
+  step(first, "return");
+  assert.equal(title(first), "创世记 第1章");
+  pop.close();
+  cleanup();
+  w.close();
+});
+
+test("v0.4.1 08-1a: all 24 copy combinations, reparse the chapter, gaps and single merged row", () => {
+  const ctx = new PassageContext(ref("约3:16"));
+  ctx.navigate(ref("约3"));
+  ctx.toggle(ctx.current.rows[2]);
+  for (const scope of ["original", "loaded", "chapter", "selected"] as const) {
+    const expected = lookup(
+      ref(
+        {
+          original: "约3:16",
+          loaded: "约3",
+          chapter: "约3",
+          selected: "约3:3",
+        }[scope],
+      ),
+    ).rows;
+    for (const fmt of ["verse", "passage"] as const) {
+      for (const mode of ["both", "citation", "text"] as const) {
+        const s = copyText(ctx, scope, fmt, mode);
+        if (mode !== "text") {
+          assert.deepEqual(
+            [...references(s)].flatMap((hit) => lookup(hit.ref).rows),
+            expected,
+          );
+          if (scope === "chapter" && fmt === "passage")
+            assert.equal(s.split("\n")[0], "【约3】");
+          if (scope === "original") assert.ok(s.startsWith("【约3:16】"));
+        }
+        if (mode === "citation")
+          assert.equal(s.replace(/【[^】]+】/g, "").trim(), "");
+        else
+          assert.equal(
+            s.replace(/【[^】]+】 ?/g, "").trim(),
+            expected.map((r) => r.text).join("\n"),
+          );
+      }
+    }
+  }
+  ctx.turn(1);
+  assert.equal(copyText(ctx, "chapter", "passage", "citation"), "【约4】");
+  assert.equal(copyText(ctx, "selected", "passage", "citation"), "【约3:3】");
+  ctx.turn(1);
+  assert.deepEqual(ctx.current.gaps, ["5:4"]);
+  assert.equal(copyText(ctx, "chapter", "passage", "citation"), "【约5】");
+  assert.ok(
+    !copyText(ctx, "chapter", "verse", "citation").includes("【约5:4】"),
+  );
+  const order = new PassageContext(ref("约8,7,8"));
+  assert.equal(copyText(order, "original", "passage", "citation"), "【约8,7】");
+  assert.equal(
+    order.rows("original").filter((r) => r.chapter !== r.endChapter).length,
+    1,
+  );
+  ctx.navigate(ref("创1"));
+  assert.equal(ctx.selected.size, 0);
+  assert.equal(copyText(ctx, "chapter", "passage", "citation"), "【创1】");
+  assert.equal(copyText(ctx, "original", "passage", "citation"), "【约3:16】");
+  ctx.returnToOrigin();
+  assert.equal(copyText(ctx, "selected", "passage", "citation"), "【约3:3】");
+});
+
+test("v0.4.1 06-2a, 08-1a, Ra: Live Preview inline navigation and chapter copy without extension controls", async () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: async (s: string) => {
+        copied = s;
+      },
+    },
+  });
+  const pop = new Popover(
+    false,
+    () => "passage",
+    readContext({ enabled: false, automatic: true }),
+  );
+  const { extension, command } = editorSupport(pop, (_, show) =>
+    show("inline"),
+  );
+  const doc = "【约3:16】";
+  const view = new EditorView({
+    parent: root,
+    doc,
+    extensions: [
+      editorInfoField,
+      editorLivePreviewField,
+      markdown(),
+      extension,
+    ],
+  });
+  assert.ok(command(false, fakeEditor));
+  const q = (s: string) => root.querySelector(s);
+  assert.ok(!q(".bp-controls"));
+  q(".bp-whole").click();
+  assert.equal(q("strong").textContent, "约翰福音 第3章");
+  assert.equal(q(".bp-copy").textContent, "复制当前章");
+  for (const [scope, expected] of [
+    ["original", "【约3:16】"],
+    ["chapter", "【约3】"],
+  ]) {
+    q(".bp-more").click();
+    const [a, b] = root.querySelectorAll(".bp-copy-menu select");
+    a.value = scope;
+    b.value = "citation";
+    q(".bp-copy-menu button").click();
+    await Promise.resolve();
+    assert.equal(copied, expected);
+  }
+  q(".bp-original").click();
+  q(".bp-next-chapter").click();
+  q(".bp-copy").click();
+  assert.match(copied, /^【约3:16】 /);
+  q(".bp-return").click();
+  assert.equal(q(".bp-original").getAttribute("aria-checked"), "true");
+  assert.equal(view.state.doc.toString(), doc);
+  view.destroy();
+  w.close();
+});
+
+test("v0.4.1 Rb: restart retains separate local chapter defaults, never the navigation or choices", async () => {
+  const shared = {
+    saved: {
+      format: "passage",
+      extra: 42,
+      styles: { body: { dark: { bold: true } } },
+    },
+  };
+  const original = structuredClone(shared.saved);
+  const local = new Map<string, unknown>([
+    [displayKey, classic],
+    [contextKey, { copy: { scope: "loaded", content: "both" } }],
+  ]);
+  const first = await loadPlugin(local, shared);
+  first.refs()[0].click();
+  const q = (s: string) => first.d.querySelector(s);
+  q(".bp-whole").click();
+  assert.equal(q(".bp-copy").textContent, "复制当前章");
+  q(".bp-more").click();
+  q(".bp-copy-menu select").value = "original";
+  first.d.querySelectorAll(".bp-copy-menu button")[1].click();
+  q(".bp-next-chapter").click();
+  q(".bp-body p").click();
+  assert.equal(q(".bp-copy").textContent, "复制所选（1）");
+  first.close();
+  const settings = local.get(contextKey);
+  assert.equal(settings.chapterScope, "original");
+  assert.equal(settings.copy.scope, "loaded");
+  assert.deepEqual(shared.saved, original);
+  for (const [store, scope] of [
+    [local, "original"],
+    [new Map([[displayKey, classic]]), "chapter"],
+  ] as const) {
+    const { d, refs, close } = await loadPlugin(store, shared);
+    refs()[0].click();
+    assert.equal(d.querySelectorAll(".bp-body p").length, 3);
+    d.querySelector(".bp-whole").click();
+    assert.equal(d.querySelector("strong").textContent, "创世记 第1章");
+    assert.equal(d.querySelectorAll('[aria-checked="true"]').length, 0);
+    d.querySelector(".bp-more").click();
+    assert.equal(d.querySelector(".bp-copy-menu select").value, scope);
+    close();
+  }
+  assert.deepEqual(shared.saved, original);
 });

@@ -143,6 +143,7 @@ export type Emphasis = Pick<
   | "thickness"
 > & { contextOpacity: number };
 export interface ContextOptions {
+  chapterScope?: Scope;
   copy: { scope: Scope; content: CopyContent };
   emphasis: Record<Theme, Emphasis>;
   enabled: boolean;
@@ -189,8 +190,17 @@ export function readContext(
   }
   const { scope, content } = saved?.copy ?? {};
   return {
+    chapterScope:
+      saved?.chapterScope === "loaded" ||
+      saved?.chapterScope === "selected" ||
+      saved?.chapterScope === "original"
+        ? saved.chapterScope
+        : "chapter",
     copy: {
-      scope: scope === "loaded" || scope === "selected" ? scope : "original",
+      scope:
+        scope === "loaded" || scope === "selected" || scope === "chapter"
+          ? scope
+          : "original",
       content: content === "citation" || content === "text" ? content : "both",
     },
     emphasis: { light: emphasis("light"), dark: emphasis("dark") },

@@ -110,7 +110,24 @@ assert.equal(
   "1e5e6cf7899d54902d267b1dcb125747d9ddca75d3de5f7d5e098d69869399a6",
   "Unexpected CUV index",
 );
-writeFileSync("data/bible.json", packed);
+// Verify the canonical index above before partitioning it for lazy decoding.
+// A merged row belongs to its starting chapter and has one book-wide offset.
+for (const book of Object.values(books)) {
+  const chunks = book.lengths.map(() => []);
+  const original = JSON.parse(book.rows);
+  for (const row of original) chunks[row[0] - 1].push(row);
+  assert.deepEqual(chunks.flat(), original);
+  let offset = 0;
+  book.chunks = chunks.map((rows, i) => {
+    assert.ok(rows.length);
+    const carry = i > 0 && chunks[i - 1].at(-1)[4] === i + 1;
+    const first = offset;
+    offset += rows.length;
+    return { first, carry, count: rows.length, rows: JSON.stringify(rows) };
+  });
+  delete book.rows;
+}
+writeFileSync("data/bible.json", JSON.stringify({ books, omitted }));
 const info = {
   edition: "简体和合本 · 神版（通行电子版）",
   source: "https://github.com/Ezra-Zhao/bible-cuv-dataset/tree/v1.0.0",

@@ -1,9 +1,40 @@
 import type { PassageContext, Scope } from "./context";
 import type { ContextOptions } from "./preferences";
-import { formatCopy, type CopyFormat, type CopyContent } from "./scripture";
+import {
+  chapterReference,
+  formatCopy,
+  type CopyFormat,
+  type CopyContent,
+} from "./scripture";
 
-const scopes = { original: "原引用", loaded: "全部已加载", selected: "所选" };
+const scopes = {
+  original: "原引用",
+  chapter: "当前章节",
+  loaded: "全部已加载",
+  selected: "所选",
+};
 const contents = { both: "出处及正文", citation: "仅出处", text: "仅正文" };
+
+export function copyText(
+  ctx: PassageContext,
+  scope: Scope,
+  format: CopyFormat,
+  content: CopyContent,
+) {
+  const source = scope === "original" ? ctx.ref : ctx.active;
+  const chapters =
+    scope === "chapter" && ctx.chapter
+      ? [ctx.chapter]
+      : scope === "original" && source.kind === "chapters"
+        ? source.chapters
+        : undefined;
+  if (chapters && format === "passage" && content !== "text") {
+    const cite = chapterReference(source.book, chapters).raw;
+    if (content === "citation") return cite;
+    return [cite, ...ctx.rows(scope).map((row) => row.text)].join("\n");
+  }
+  return formatCopy(source.book, ctx.rows(scope), format, content);
+}
 
 export function copyControls(
   box: HTMLElement,
@@ -14,28 +45,39 @@ export function copyControls(
   save: () => void,
 ) {
   const doc = box.ownerDocument;
-  const enabled = options.enabled;
-  const defaults = () =>
-    enabled ? options.copy : ({ scope: "original", content: "both" } as const);
-  const quickScope = () =>
-    ctx.selected.size
-      ? "selected"
-      : defaults().scope === "loaded"
-        ? "loaded"
-        : "original";
+  const quickScope = (): Scope => {
+    if (ctx.selected.size) return "selected";
+    const whole = ctx.active.kind === "chapters";
+    const scope = whole
+      ? (options.chapterScope ?? "chapter")
+      : options.copy.scope;
+    if (
+      scope === "selected" ||
+      (scope === "original" && ctx.ref.kind === "book")
+    )
+      return whole
+        ? "chapter"
+        : ctx.ref.kind === "book"
+          ? "loaded"
+          : "original";
+    return scope;
+  };
   let revision = 0;
   function update() {
     revision++;
     const scope = quickScope();
+    copy.disabled = more.disabled = !ctx.chapter;
     copy.textContent = ctx.selected.size
       ? "复制所选（" + ctx.selected.size + "）"
-      : ctx.extended && scope === "original"
-        ? "复制原引用"
-        : "复制全部";
-    copy.title = scopes[scope] + " · " + contents[defaults().content];
+      : scope === "chapter"
+        ? "复制当前章"
+        : (ctx.extended || !ctx.atOrigin) && scope === "original"
+          ? "复制原引用"
+          : "复制全部";
+    copy.title = scopes[scope] + " · " + contents[options.copy.content];
   }
   async function write(scope: Scope, content: CopyContent) {
-    const text = formatCopy(ctx.ref.book, ctx.rows(scope), format(), content);
+    const text = copyText(ctx, scope, format(), content);
     if (!text) return;
     const id = ++revision;
     try {
@@ -49,8 +91,7 @@ export function copyControls(
       if (id === revision) copy.textContent = "请手动复制";
     }
   }
-  copy.onclick = () => write(quickScope(), defaults().content);
-  if (!enabled) return update;
+  copy.onclick = () => write(quickScope(), options.copy.content);
 
   const more = doc.createElement("button");
   more.className = "bp-more";
@@ -75,7 +116,9 @@ export function copyControls(
         const option = doc.createElement("option");
         option.value = key;
         option.textContent = items[key];
-        option.disabled = key === "selected" && !ctx.selected.size;
+        option.disabled =
+          (key === "selected" && !ctx.selected.size) ||
+          (key === "original" && ctx.ref.kind === "book");
         el.append(option);
       }
       el.value = current;
@@ -87,7 +130,7 @@ export function copyControls(
     const content = select<CopyContent>(
       "复制内容",
       contents,
-      defaults().content,
+      options.copy.content,
     );
     const actions = doc.createElement("div");
     menu.append(actions);
@@ -111,8 +154,10 @@ export function copyControls(
       () => void write(scope.value as Scope, content.value as CopyContent),
     );
     action("保存为默认", () => {
+      const whole = ctx.active.kind === "chapters";
+      if (whole) options.chapterScope = scope.value as Scope;
       options.copy = {
-        scope: scope.value as Scope,
+        scope: whole ? options.copy.scope : (scope.value as Scope),
         content: content.value as CopyContent,
       };
       save();

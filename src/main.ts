@@ -213,7 +213,7 @@ export default class BiblePeek extends Plugin {
           new Setting(this.containerEl)
             .setName("复制经文格式")
             .setDesc(
-              "逐节标注为每节添加出处。整段标注在首行合写出处。单节始终使用【创1:1】格式。",
+              "逐节标注为每节添加出处。整段标注在首行合写出处。单节使用【创1:1】格式，整段标注下复制当前章节使用【创1】格式。",
             )
             .addDropdown((menu) =>
               menu

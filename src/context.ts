@@ -1,11 +1,14 @@
 import {
+  books,
+  chapterReference,
+  passages,
   index,
   lookup,
   type ScriptureReference,
   type Verse,
 } from "./scripture";
 
-export type Scope = "original" | "loaded" | "selected";
+export type Scope = "chapter" | "original" | "loaded" | "selected";
 type Interval = { from: number; to: number };
 
 function merge(ranges: Interval[]) {
@@ -19,14 +22,31 @@ function merge(ranges: Interval[]) {
   return result;
 }
 
-// One instance per open occurrence. Book offsets are only for navigation,
-// never selection or scroll identity. Range snapshots are replaced, not mutated.
+function snapshot(ref: ScriptureReference) {
+  const result = lookup(ref);
+  const book = index(ref.book);
+  const ranges = passages(ref).map(({ start, end }) => ({
+    from: book.positions.get(book.chapter(start.chapter)[start.verse])!,
+    to: book.positions.get(book.chapter(end.chapter)[end.verse])!,
+  }));
+  return { ...result, ranges: merge(ranges) };
+}
+
+// A sequence is only a list of chapter numbers. Materialize one page at a time.
+function page(ref: ScriptureReference, chapter?: number) {
+  return ref.kind === "chapters"
+    ? chapterReference(ref.book, [chapter ?? ref.chapters[0]])
+    : ref;
+}
+
 export class PassageContext {
-  readonly original;
   readonly originals: Set<string>;
-  readonly selected = new Map<string, Verse>();
-  private readonly book;
   private readonly initial;
+  private readonly originSelection = new Map<string, Verse>();
+  selected = this.originSelection;
+  private sequence: ScriptureReference;
+  active: ScriptureReference;
+  private base;
   current;
 
   constructor(
@@ -34,71 +54,111 @@ export class PassageContext {
     before = 0,
     after = 0,
   ) {
-    this.book = index(ref.book);
-    this.original = lookup(ref);
-    this.originals = new Set(this.original.rows.map((row) => this.key(row)));
-    const { chapters, positions } = this.book;
-    const ranges = ref.ranges.map(({ start, end }) => ({
-      from: positions.get(chapters[start.chapter][start.verse])!,
-      to: positions.get(chapters[end.chapter][end.verse])!,
-    }));
-    this.current = { ...this.original, ranges: merge(ranges) };
-    if (before || after) this.extend(before, after);
+    this.sequence = ref;
+    this.active = page(ref);
+    this.current = this.base = snapshot(this.active);
+    this.originals = new Set(this.current.rows.map((row) => this.key(row)));
+    if (ref.kind === "verses" && (before || after)) this.extend(before, after);
     this.initial = this.current;
   }
 
+  get chapter() {
+    const ref = this.active;
+    if (ref.kind === "book") return 0;
+    return ref.kind === "chapters"
+      ? ref.chapters[0]
+      : ref.ranges[0].start.chapter;
+  }
+  get atOrigin() {
+    return (
+      this.sequence === this.ref &&
+      (this.ref.kind !== "chapters" || this.chapter === this.ref.chapters[0])
+    );
+  }
+  neighbor(step: -1 | 1) {
+    const seq = this.sequence;
+    if (seq.kind !== "chapters") return;
+    if (seq.chapters.length > 1)
+      return seq.chapters[seq.chapters.indexOf(this.chapter) + step];
+    const ch = this.chapter + step;
+    if (ch > 0 && ch <= books[seq.book].lengths.length) return ch;
+  }
+  turn(step: -1 | 1) {
+    const ch = this.neighbor(step);
+    if (ch) this.navigate(this.sequence, ch);
+  }
+  navigate(ref: ScriptureReference, chapter?: number) {
+    if (ref.book !== this.active.book) {
+      // Never mix selected rows from different books in one copy operation.
+      this.selected =
+        ref.book === this.ref.book ? this.originSelection : new Map();
+    }
+    this.sequence = ref;
+    this.active = page(ref, chapter);
+    this.current = this.base = snapshot(this.active);
+    if (this.atOrigin) this.current = this.initial;
+  }
+  returnToOrigin() {
+    this.navigate(this.ref);
+  }
   key(row: Verse) {
-    return `${this.ref.book}:${row.chapter}:${row.first}-${row.endChapter}:${row.last}`;
+    return `${this.active.book}:${row.chapter}:${row.first}-${row.endChapter}:${row.last}`;
   }
   get extended() {
-    return this.current.rows.length > this.original.rows.length;
+    return this.current.rows.length > this.base.rows.length;
   }
   get canPrepend() {
     return this.current.ranges.some((r) => r.from > 0);
   }
   get canAppend() {
-    return this.current.ranges.some((r) => r.to < this.book.ordered.length - 1);
+    const limit = index(this.active.book).size - 1;
+    return this.current.ranges.some((r) => r.to < limit);
   }
-
   extend(before: number, after: number) {
-    const { ordered } = this.book;
+    const book = index(this.active.book);
     const ranges = merge(
       this.current.ranges.map(({ from, to }) => ({
         from: Math.max(0, from - before),
-        to: Math.min(ordered.length - 1, to + after),
+        to: Math.min(book.size - 1, to + after),
       })),
     );
-    // Reuse the chapter lookup for missing-verse notices, including at a join.
     const result = lookup({
-      ...this.ref,
-      ranges: ranges.map(({ from, to }) => ({
-        start: { chapter: ordered[from].chapter, verse: ordered[from].first },
-        end: { chapter: ordered[to].endChapter, verse: ordered[to].last },
-      })),
+      ...this.active,
+      kind: "verses",
+      ranges: ranges.map(({ from, to }) => {
+        const first = book.at(from),
+          last = book.at(to);
+        return {
+          start: { chapter: first.chapter, verse: first.first },
+          end: { chapter: last.endChapter, verse: last.last },
+        };
+      }),
     });
     if (result.rows.length > this.current.rows.length)
       this.current = { ...result, ranges };
   }
-
   reset() {
-    this.current = this.initial;
+    this.current = this.atOrigin ? this.initial : this.base;
   }
-
   toggle(row: Verse) {
     const key = this.key(row);
     if (!this.selected.delete(key)) this.selected.set(key, row);
   }
-
   rows(scope: Scope) {
-    if (scope === "original") return this.original.rows;
+    if (scope === "original") return lookup(this.ref).rows;
+    if (scope === "chapter")
+      return this.chapter
+        ? lookup(chapterReference(this.active.book, [this.chapter])).rows
+        : [];
     if (scope === "loaded") return this.current.rows;
-    // Even after reset, keep the order of the expanded passage for hidden rows.
     if (
+      this.atOrigin &&
       !this.extended &&
       [...this.selected.keys()].every((k) => this.originals.has(k))
-    )
-      return this.original.rows.filter((r) => this.selected.has(this.key(r)));
-    const { positions } = this.book;
+    ) {
+      return this.base.rows.filter((r) => this.selected.has(this.key(r)));
+    }
+    const { positions } = index(this.active.book);
     return [...this.selected.values()].sort(
       (a, b) => positions.get(a)! - positions.get(b)!,
     );

@@ -34,7 +34,7 @@ const view = new EditorView({
     support.extension,
     EditorView.lineWrapping,
   ],
-  doc: "神让亚伯兰离开什么？【创12:1】 对照【来11:8】\n跨章【创11:30-12:3】 和长篇【诗119:1-176】\n不命中【创12:21】与 `【约3:16】`。",
+  doc: "神让亚伯兰离开什么？【创12:1】 对照【来11:8】\n跨章【创11:30-12:3】 和长篇【诗119:1-176】\n整章【创12】 【诗篇第二十三篇】 【创1,3,5】 【约三】 【约3】 【犹】 【诗篇】\n不命中【创12:21】与 `【约3:16】`。",
 });
 const button = (id: string) =>
   document.querySelector<HTMLButtonElement>("#" + id)!;
