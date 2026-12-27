@@ -4,10 +4,18 @@ import { editorInfoField, editorLivePreviewField } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
-import type { Display } from "../src/preferences";
+import { readContext, type Display } from "../src/preferences";
 const mobile = location.search === "?mobile";
-const pop = new Popover(mobile, () =>
-  document.querySelector("select")!.value === "passage" ? "passage" : "verse",
+const options = readContext();
+const auto = document.querySelector<HTMLInputElement>("#auto")!;
+auto.onchange = () => {
+  options.automatic = auto.checked;
+};
+const pop = new Popover(
+  mobile,
+  () =>
+    document.querySelector("select")!.value === "passage" ? "passage" : "verse",
+  options,
 );
 const display: Display = (view, show) =>
   show(

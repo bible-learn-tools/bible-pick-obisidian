@@ -1,71 +1,25 @@
 # Bible Peek 开发交接
 
-**下一步是为 v0.4.0「上下文延伸」制定开发计划。** 在 Mac 上从 `origin/master` 接手，核对版本、源码和验收清单，准备 `feat/v0.4.0`。按本次约定，先提交计划供用户确认，再开始实现。后续若用户直接授权开发，以最新指令为准。
+**v0.4.0「上下文延伸」已在本地功能分支实现。下一步是补客户端验收证据。** 2026-12-27 已完成本地打包，未推送或合并。不要从 master 重新创建分支覆盖本地改动。
 
 ## 交接基线
 
-| 项目 | 本次交接时的状态 |
+- 仓库 [bible-learn-tools/bible-pick-obisidian](https://github.com/bible-learn-tools/bible-pick-obisidian)。`feat/v0.4.0` 基于 `9d9edb6`，含需求提交 `4320361` 及 v0.3.0 功能提交 `270eb2b`。当前实现保留在工作区，跨设备接手前须确认是否已有后续提交和推送。
+- 先读[协作规则](../AGENTS.md)、[路线图](ROADMAP.md)、[目标需求](prd/PRD-v0.4.0.md)、[验收清单](test-reports/验收清单-v0.4.0.md)及[本轮测试报告](test-reports/测试报告-v0.4.0.md)。核对 `git status --short --branch` 和 `git log -3 --oneline`。本机原有的未跟踪 `releases/v0.3.0/` 不属于本轮变更。
+- 插件 ID 仍为 `bible-peek`，项目版本 0.4.0，最低 Obsidian 版本 1.12.0。本地 [ZIP](../releases/v0.4.0/bible-peek-v0.4.0.zip) 和 [SHA-256](../releases/v0.4.0/bible-peek-v0.4.0.zip.sha256) 尚未提交。
+
+## 实现与复验
+
+| 位置 | 当前实现 |
 | --- | --- |
-| 仓库 | [bible-learn-tools/bible-pick-obisidian](https://github.com/bible-learn-tools/bible-pick-obisidian)，默认分支 `master`。注意仓库名的实际拼写。 |
-| 已实现 | 功能提交 `270eb2b` 已合入主分支。插件 ID 为 `bible-peek`，源码版本 0.3.0，最低 Obsidian 版本 1.12.0。 |
-| 已评审 | `eb92d2d` 补充版本历史和路线图，`4320361` 记录 v0.4.x 的 19 项需求、12 项冲突的处理结果及五版共 62 条验收用例。后续交接提交会改变 HEAD。 |
-| 尚未开发 | v0.4.0～v0.4.4 均为计划。本次交接只增加文档，未创建功能分支、修改插件或运行构建。 |
-| 待补证据 | 仓库内最新安装包与测试报告为 v0.2.3。v0.3.0 已合并，旧 PRD 的「暂未开发」标记滞后，验收清单仍待填写。不能据此推断真机验收结果。 |
+| [scripture.ts](../src/scripture.ts)、[context.ts](../src/context.ts) | 按卷惰性索引、可读正文区间、原始顺序、首次范围及独立选择。书卷与完整起止章节作为行标识。 |
+| [popover.ts](../src/popover.ts)、[inline-editor.ts](../src/inline-editor.ts) | 共用四种展示场景，前插保存可见行偏移，段下成功转钉住后才收起，编辑器重新测量控件高度。 |
+| [copy.ts](../src/copy.ts) | 选节优先、三种范围和三种内容，标注沿用共享格式。 |
+| [preferences.ts](../src/preferences.ts)、[main.ts](../src/main.ts)、[styles.ts](../src/styles.ts) | 新增偏好用本机当前库的 `bible-peek:context`，原有共享配置保留。 |
 
-先读 [项目协作规则](../AGENTS.md)、[路线图](ROADMAP.md)、[v0.4.0 PRD](prd/PRD-v0.4.0.md) 和 [14 条验收用例](test-reports/验收清单-v0.4.0.md)。兼容性对照 [v0.3.0 需求](prd/PRD-v0.3.0.md) 与 [旧版验收清单](test-reports/验收清单-v0.3.0.md)。
+Mac 上 Node.js 22.22.3，npm 10.9.8。依赖已就绪时执行 `npm test`，全新工作区先执行 `npm ci --ignore-scripts`。本轮基线 36/36，改动后 48/48。构建会重写 `data/source.json`，检查变更后再提交。用 `npm run preview` 复验浏览器组件。
 
-## Mac 接手
-
-**首次克隆**可在存放项目的目录执行以下命令。已有本地仓库则直接进入仓库根目录，跳过克隆。
-
-```sh
-git clone https://github.com/bible-learn-tools/bible-pick-obisidian.git
-cd bible-pick-obisidian
-```
-
-**检查进度**。确认 origin 指向上述仓库。若有未提交内容或本地领先提交，先辨认归属，保留现场。
-
-```sh
-git status --short --branch
-git fetch origin
-git log -3 --oneline origin/master
-git branch -a --list 'feat/v0.4.0' 'remotes/origin/feat/v0.4.0'
-```
-
-**首次创建分支**。仅在工作区干净、本地与远端均无同名功能分支时使用。若已有本地分支则切回检查，只有远端分支时用 `git switch --track origin/feat/v0.4.0`。快进失败时先检查分叉，避免重置或强推。
-
-```sh
-git switch master
-git pull --ff-only origin master
-git log -1 --oneline -- AGENTS.md docs/HANDOFF.md
-git switch -c feat/v0.4.0
-```
-
-确认分支基线包含 `4320361` 及两份交接文件。若主分支已有更新，先读新增提交，避免重复开发。不要从仍停在功能提交的旧 `feat/v0.3.0` 开始。
-
-**环境与基线验证**。项目曾使用 Node.js 22 和 npm 构建。用 `command -v node`、`node --version`、`npm --version` 核对 Mac 环境，不复制 Windows 的 `node_modules`。进入已授权的开发或测试阶段后，在仓库根目录按需执行下列命令。
-
-```sh
-npm ci --ignore-scripts
-npm test
-git status --short
-```
-
-`npm ci` 会重建项目依赖。先记录改动前的测试结果，再对比实现后的结果。`npm run preview` 可在本机预览交互，不能验证原生键盘和 iCloud。需要本地安装包时再按 [开发与复验](../README.md#开发与复验) 执行 `npm run release`。该命令会覆盖同版本同名归档并更新 `test-vault`、`Bible-Peek-Demo`，不会发布 GitHub Release。只在独立演示库加载和验证，实际版本以该库插件目录内的 manifest 为准。
-
-## v0.4.0 从哪里开始
-
-第一条建议先验证的路径是打开 `【约3:16】`、选中第 16 节、向前加载 3 条、复制所选。结果必须仍是约 3:16。当前选择依赖显示行号，前插正文会使原行号指向其他经节。先解决这一点，再接入更多展示操作。
-
-| 顺序 | 代码位置及现状 | 建议工作与验收编号 |
-| --- | --- | --- |
-| 1 | [scripture.ts](../src/scripture.ts) 的 `parse`、`lookup`、`formatCopy` 已处理节级引用、按卷索引和合写行 | 以书卷和完整起止章节标识正文。保留原引用顺序，分段延伸后合并重叠范围。覆盖 07-1a～c、08-1a～b。 |
-| 2 | [popover.ts](../src/popover.ts) 的 `buildBody` 用 `Set<number>` 存显示行号，段下转钉住时复制集合并按行恢复位置 | 区分原引用、首次范围、当前范围、选择和阅读位置。前插、重置、钉住后仍能按照相同经文定位。覆盖 01a～b、04a、08-1a。 |
-| 3 | [reading.ts](../src/reading.ts)、[editor.ts](../src/editor.ts)、[inline-editor.ts](../src/inline-editor.ts) 分别处理阅读视图、实时预览和段下控件 | 同处转移继承状态，同文不同位置互不干扰。保留 [gestures.ts](../src/gestures.ts) 的编辑保护，不重复触发自动延伸。覆盖 01b、Ra、Rb。 |
-| 4 | [preferences.ts](../src/preferences.ts) 的 `SharedStore` 写共享配置，[main.ts](../src/main.ts) 已使用本地存储保存开关和视图偏好 | 将手动前后、自动前后四个参数及本版新增显示、复制偏好保存在本机当前库。不得改动旧格式的同步语义。覆盖 02a、10a。 |
-| 5 | [styles.ts](../src/styles.ts) 和 [styles.css](../styles.css) 已支持双色主题、样式预览及选中状态 | 原引用突出样式单独保存，允许辨认原引用与手动选中重叠的情况。覆盖 03a～b。 |
-
-优先在 [tests/suite.ts](../tests/suite.ts) 补目标行为。可复用现有结构，不要求预先拆出新文件。四个数量各 3 条、手动 1～50、自动 0～50 是 PRD 的建议值。整章语法、当前章节复制、跨卷延伸、独立阅读器和持久化不属于本版。
+`npm run release` 已通过 48 项功能测试与 7 项安装包测试。`test-vault` 和 `Bible-Peek-Demo` 的插件文件与 ZIP 逐字节一致。两个库均另附本地练习笔记「真机验收-v0.4.0」，原示例笔记未改。只在独立库复验，不更改个人笔记库。补测 Mac、Windows、iPhone 与 iPad 的适用项目，重点是输入法、原生滚动与选词、移动键盘、断网重启及两设备同步。保持 [示例笔记](../示例笔记.md) 原始字节不变。同版本再次打包会覆盖当前归档。本轮暂不推送或合并。
 
 ## 评审结论速查
 

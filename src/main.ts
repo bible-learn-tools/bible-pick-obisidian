@@ -13,6 +13,10 @@ import { decorateReading } from "./reading";
 
 import {
   SharedStore,
+  readContext,
+  contextKey,
+  type ContextOptions,
+  type Styles,
   initialDisplay,
   displayKey,
   classic,
@@ -20,7 +24,7 @@ import {
   type Preferences,
   type Display,
 } from "./preferences";
-import { styleRules, styleSettings } from "./styles";
+import { styleRules, styleSettings, emphasisSettings } from "./styles";
 
 const storageKey = "bible-peek:enabled";
 
@@ -32,13 +36,15 @@ export default class BiblePeek extends Plugin {
 
   async onload() {
     const saved = await this.loadData();
+    const context = readContext(this.app.loadLocalStorage(contextKey));
     const sheets = new Map<Document, HTMLStyleElement>();
+    const renderStyles = (styles: Styles) => {
+      const css = styleRules(styles, context.emphasis);
+      for (const sheet of sheets.values()) sheet.textContent = css;
+    };
     const store = (this.store = new SharedStore(
       this,
-      ({ styles }) => {
-        const css = styleRules(styles);
-        for (const sheet of sheets.values()) sheet.textContent = css;
-      },
+      ({ styles }) => renderStyles(styles),
       () => {
         new Notice("经文速览配置读写失败，请检查插件设置。");
       },
@@ -47,7 +53,7 @@ export default class BiblePeek extends Plugin {
     const attach = (doc: Document) => {
       if (sheets.has(doc)) return;
       const sheet = doc.createElement("style");
-      sheet.textContent = styleRules(store.value.styles);
+      sheet.textContent = styleRules(store.value.styles, context.emphasis);
       doc.head.append(sheet);
       sheets.set(doc, sheet);
     };
@@ -65,7 +71,16 @@ export default class BiblePeek extends Plugin {
       for (const sheet of sheets.values()) sheet.remove();
       sheets.clear();
     });
-    const popup = new Popover(Platform.isMobile, () => store.value.format);
+    const saveContext = () => {
+      this.app.saveLocalStorage(contextKey, context);
+      renderStyles(store.value.styles);
+    };
+    const popup = new Popover(
+      Platform.isMobile,
+      () => store.value.format,
+      context,
+      saveContext,
+    );
     const local = this.app.loadLocalStorage(storageKey);
     let enabled = local !== false;
     const previous = this.app.loadLocalStorage(displayKey);
@@ -211,8 +226,10 @@ export default class BiblePeek extends Plugin {
                   }),
                 ),
             );
+          contextSettings(this.containerEl, context, saveContext);
           styleSettings(this.containerEl, store, "reference");
           styleSettings(this.containerEl, store, "body");
+          emphasisSettings(this.containerEl, context, saveContext);
         }
       })(this.app, this),
     );
@@ -264,4 +281,74 @@ export default class BiblePeek extends Plugin {
       fragments.clear();
     });
   }
+}
+
+function contextSettings(
+  root: HTMLElement,
+  prefs: ContextOptions,
+  save: () => void,
+) {
+  const group = root.ownerDocument.createElement("div");
+  root.append(group);
+  function render() {
+    group.replaceChildren();
+    new Setting(group).setName("上下文延伸").setHeading();
+    new Setting(group)
+      .setName("启用上下文延伸")
+      .setDesc("按本设备和当前笔记库保存。开关及数量在下次打开经文时生效。")
+      .addToggle((t) =>
+        t.setValue(prefs.enabled).onChange((value) => {
+          prefs.enabled = value;
+          save();
+          render();
+        }),
+      );
+    if (!prefs.enabled) return;
+    function count(
+      key: "before" | "after" | "autoBefore" | "autoAfter",
+      name: string,
+      min: number,
+    ) {
+      new Setting(group).setName(name).addSlider((s) =>
+        s
+          .setLimits(min, 50, 1)
+          .setDynamicTooltip()
+          .setValue(prefs[key])
+          .onChange((v) => {
+            prefs[key] = v;
+            save();
+          }),
+      );
+    }
+    count("before", "手动向前（条）", 1);
+    count("after", "手动向后（条）", 1);
+    new Setting(group)
+      .setName("自动展示上下文")
+      .setDesc("只在首次打开时添加前后文。")
+      .addToggle((t) =>
+        t.setValue(prefs.automatic).onChange((value) => {
+          prefs.automatic = value;
+          save();
+          render();
+        }),
+      );
+    if (prefs.automatic) {
+      count("autoBefore", "自动前文（条）", 0);
+      count("autoAfter", "自动后文（条）", 0);
+    }
+    new Setting(group).setName("定位与重置按钮").addDropdown((m) =>
+      m
+        .addOptions({
+          both: "同时显示",
+          locate: "仅定位原文",
+          reset: "仅重置范围",
+        })
+        .setValue(prefs.navigation)
+        .onChange((v) => {
+          prefs.navigation = v === "locate" || v === "reset" ? v : "both";
+          save();
+        }),
+    );
+  }
+  render();
 }

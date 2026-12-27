@@ -58,9 +58,14 @@ class Passage extends WidgetType {
   }
   toDOM(view: EditorView) {
     // Reuse the same choices and scroll position after viewport recycling.
-    return (this.box ??= this.popup.inline(this.anchor, this.ref, () => {
-      view.dispatch({ effects: remove.of(this) });
-    }));
+    return (this.box ??= this.popup.inline(
+      this.anchor,
+      this.ref,
+      () => {
+        view.dispatch({ effects: remove.of(this) });
+      },
+      () => view.requestMeasure(),
+    ));
   }
 }
 interface Entry {

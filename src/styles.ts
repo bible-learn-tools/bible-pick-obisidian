@@ -1,6 +1,9 @@
 import { Setting } from "obsidian";
 import {
   defaults,
+  readContext,
+  type ContextOptions,
+  type Emphasis,
   type SharedStore,
   type Group,
   type Theme,
@@ -8,17 +11,26 @@ import {
   type Styles,
 } from "./preferences";
 
-function highlight(style: Style) {
+function highlight(style: Pick<Style, "background" | "opacity">) {
   return style.background
     ? `color-mix(in srgb, ${style.background} ${style.opacity}%, transparent)`
     : "transparent";
 }
-export function styleRules(styles: Styles) {
+export function styleRules(
+  styles: Styles,
+  emphasis: ContextOptions["emphasis"],
+) {
   return (["light", "dark"] as const)
     .map((theme) => {
       const r = styles.reference[theme],
-        b = styles.body[theme];
+        b = styles.body[theme],
+        e = emphasis[theme];
       return `${theme === "light" ? "body" : "body.theme-dark"}, .bp-sample.theme-${theme} {
+      --bp-original-color: ${e.color || "inherit"};
+      --bp-original-weight: ${e.bold ? "bold" : "inherit"};
+      --bp-original-bg: ${highlight(e)};
+      --bp-original-line: ${e.line ? e.thickness + "px solid " + (e.lineColor || "var(--text-accent)") : "none"};
+      --bp-context-opacity: ${e.contextOpacity / 100};
       --bp-ref-color: ${r.color || "var(--text-accent)"};
       --bp-ref-weight: ${r.bold ? "bold" : "inherit"};
       --bp-ref-style: ${r.italic ? "italic" : "inherit"};
@@ -189,6 +201,127 @@ export function styleSettings(
       color("numberColor", "自定义节号颜色", advanced);
       slider("numberSize", "节号字号（px）", 9, 30, 1, 13);
     }
+  }
+  render();
+}
+
+export function emphasisSettings(
+  root: HTMLElement,
+  prefs: ContextOptions,
+  save: () => void,
+) {
+  const doc = root.ownerDocument;
+  const section = doc.createElement("section");
+  section.className = "bp-emphasis";
+  root.append(section);
+  let theme: Theme = doc.body.classList.contains("theme-dark")
+    ? "dark"
+    : "light";
+  function render(open = false) {
+    section.replaceChildren();
+    const style = prefs.emphasis[theme];
+    const advanced = doc.createElement("details");
+    const summary = doc.createElement("summary");
+    summary.textContent = "高级设置";
+    advanced.append(summary);
+    advanced.open = open;
+    new Setting(section)
+      .setName("原引用突出显示")
+      .setHeading()
+      .addButton((b) =>
+        b.setButtonText("恢复本组默认值").onClick(() => {
+          prefs.emphasis = readContext().emphasis;
+          save();
+          render(advanced.open);
+        }),
+      );
+    const sample = doc.createElement("div");
+    sample.className = "bp-sample theme-" + theme;
+    const body = doc.createElement("div");
+    body.className = "bp-body bp-extended";
+    for (const [i, text] of [
+      "神说：要有光，就有了光。",
+      "神看光是好的，就把光暗分开了。",
+    ].entries()) {
+      const p = doc.createElement("p");
+      if (i === 0) p.className = "bp-original";
+      const number = doc.createElement("span");
+      number.textContent = "1:" + (i + 3);
+      p.append(number, text);
+      body.append(p);
+    }
+    sample.append(body);
+    section.append(sample);
+    new Setting(section)
+      .setName("编辑突出配色")
+      .setDesc("只在有上下文时生效，保存在本设备的当前笔记库。")
+      .addDropdown((m) =>
+        m
+          .addOptions({ light: "浅色", dark: "深色" })
+          .setValue(theme)
+          .onChange((v) => {
+            theme = v === "dark" ? "dark" : "light";
+            render(advanced.open);
+          }),
+      );
+    function change<K extends keyof Emphasis>(key: K, value: Emphasis[K]) {
+      style[key] = value;
+      save();
+    }
+    function color(
+      key: "color" | "background" | "lineColor",
+      name: string,
+      parent = section,
+    ) {
+      const field = new Setting(parent).setName(name);
+      field.addToggle((t) =>
+        t.setValue(!!style[key]).onChange((v) => {
+          const fallback =
+            key === "background"
+              ? "#ffe066"
+              : theme === "dark"
+                ? "#d1c2ff"
+                : "#4357bb";
+          change(key, v ? fallback : "");
+          render(advanced.open);
+        }),
+      );
+      if (style[key])
+        field.addColorPicker((c) =>
+          c.setValue(style[key]).onChange((v) => change(key, v)),
+        );
+    }
+    function slider(
+      key: "contextOpacity" | "thickness" | "opacity",
+      name: string,
+      min: number,
+      max: number,
+    ) {
+      new Setting(advanced).setName(name).addSlider((s) =>
+        s
+          .setLimits(min, max, 1)
+          .setValue(style[key])
+          .setDynamicTooltip()
+          .onChange((v) => change(key, v)),
+      );
+    }
+    color("color", "自定义文字颜色");
+    new Setting(section)
+      .setName("粗体")
+      .addToggle((t) =>
+        t.setValue(style.bold).onChange((v) => change("bold", v)),
+      );
+    color("background", "背景高亮");
+    new Setting(section)
+      .setName("左侧突出线")
+      .addToggle((t) =>
+        t.setValue(style.line).onChange((v) => change("line", v)),
+      );
+    section.append(advanced);
+    slider("opacity", "背景不透明度（%）", 0, 100);
+    color("lineColor", "自定义突出线颜色", advanced);
+    slider("thickness", "突出线粗细（px）", 1, 10);
+    slider("contextOpacity", "上下文不透明度（%）", 10, 100);
   }
   render();
 }

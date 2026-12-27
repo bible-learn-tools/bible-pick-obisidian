@@ -78,27 +78,37 @@ export function* references(line: string) {
   }
 }
 // Do not parse all 66 books on startup. Each verse in a merged row points to the same object.
-const cache = new Map<Book, Verse[][]>();
-function index(id: Book) {
+interface BookIndex {
+  chapters: Verse[][];
+  ordered: Verse[];
+  positions: Map<Verse, number>;
+}
+const cache = new Map<Book, BookIndex>();
+export function index(id: Book) {
   const cached = cache.get(id);
   if (cached) return cached;
   const chapters: Verse[][] = [];
+  const ordered: Verse[] = [];
+  const positions = new Map<Verse, number>();
   const rows: [number, number, number, string, number?][] = JSON.parse(
     data.books[id].rows,
   );
   for (const [chapter, first, last, text, endChapter = chapter] of rows) {
     const row = { chapter, first, last, text, endChapter };
+    positions.set(row, ordered.length);
+    ordered.push(row);
     for (let ch = chapter; ch <= endChapter; ch++) {
       const verses = (chapters[ch] ??= []);
       const end = ch === endChapter ? last : data.books[id].lengths[ch - 1];
       for (let v = ch === chapter ? first : 1; v <= end; v++) verses[v] = row;
     }
   }
-  cache.set(id, chapters);
-  return chapters;
+  const result = { chapters, ordered, positions };
+  cache.set(id, result);
+  return result;
 }
 export function lookup(ref: ScriptureReference) {
-  const chapters = index(ref.book);
+  const { chapters } = index(ref.book);
   const rows = new Set<Verse>(),
     gaps = new Set<string>();
   for (const { start, end } of ref.ranges) {
@@ -126,6 +136,7 @@ export function label(row: Verse) {
   );
 }
 
+export type CopyContent = "both" | "citation" | "text";
 export type CopyFormat = "verse" | "passage";
 
 // Use the displayed rows as the source of truth, including merged verses.
@@ -134,12 +145,19 @@ export function formatCopy(
   book: Book,
   rows: Verse[],
   format: CopyFormat,
+  content: CopyContent = "both",
 ): string {
+  if (!rows.length) return "";
+  if (content === "text") return rows.map((r) => r.text).join("\n");
   const short = data.books[book].short[0];
   const cite = (s: string) => "【" + short + s + "】";
   if (format === "verse" || rows.length < 2)
     return rows
-      .map((row) => cite(label(row).replace("–", "-")) + " " + row.text)
+      .map(
+        (row) =>
+          cite(label(row).replace("–", "-")) +
+          (content === "both" ? " " + row.text : ""),
+      )
       .join("\n");
   const parts: string[] = [];
   let chapter = 0;
@@ -165,5 +183,6 @@ export function formatCopy(
     parts.push(range);
     chapter = last.endChapter;
   }
+  if (content === "citation") return cite(parts.join(","));
   return [cite(parts.join(",")), ...rows.map((r) => r.text)].join("\n");
 }

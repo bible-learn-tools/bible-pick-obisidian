@@ -1,4 +1,5 @@
-import type { CopyFormat } from "./scripture";
+import type { Scope } from "./context";
+import type { CopyFormat, CopyContent } from "./scripture";
 
 export type Mode = "inline" | "popup";
 export type View = "reading" | "editor";
@@ -128,4 +129,80 @@ export class SharedStore {
       .catch(this.failed);
     return this.pending;
   }
+}
+
+export const contextKey = "bible-peek:context";
+export type Emphasis = Pick<
+  Style,
+  | "color"
+  | "bold"
+  | "background"
+  | "opacity"
+  | "line"
+  | "lineColor"
+  | "thickness"
+> & { contextOpacity: number };
+export interface ContextOptions {
+  copy: { scope: Scope; content: CopyContent };
+  emphasis: Record<Theme, Emphasis>;
+  enabled: boolean;
+  automatic: boolean;
+  before: number;
+  after: number;
+  autoBefore: number;
+  autoAfter: number;
+  navigation: "both" | "locate" | "reset";
+}
+
+export function readContext(
+  saved?: Partial<ContextOptions> | null,
+): ContextOptions {
+  function count(value: unknown, min: number) {
+    return typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= min &&
+      value <= 50
+      ? value
+      : 3;
+  }
+  function emphasis(theme: Theme): Emphasis {
+    const input = saved?.emphasis?.[theme];
+    const { color, bold, background, opacity, line, lineColor, thickness } =
+      normalize({
+        ...defaults,
+        line: true,
+        bold: true,
+        ...input,
+      });
+    const fade = input?.contextOpacity;
+    return {
+      color,
+      bold,
+      background,
+      opacity,
+      line,
+      lineColor,
+      thickness: thickness >= 1 && thickness <= 10 ? thickness : 3,
+      contextOpacity:
+        typeof fade === "number" && fade >= 10 && fade <= 100 ? fade : 80,
+    };
+  }
+  const { scope, content } = saved?.copy ?? {};
+  return {
+    copy: {
+      scope: scope === "loaded" || scope === "selected" ? scope : "original",
+      content: content === "citation" || content === "text" ? content : "both",
+    },
+    emphasis: { light: emphasis("light"), dark: emphasis("dark") },
+    enabled: saved?.enabled !== false,
+    automatic: saved?.automatic === true,
+    before: count(saved?.before, 1),
+    after: count(saved?.after, 1),
+    autoBefore: count(saved?.autoBefore, 0),
+    autoAfter: count(saved?.autoAfter, 0),
+    navigation:
+      saved?.navigation === "locate" || saved?.navigation === "reset"
+        ? saved.navigation
+        : "both",
+  };
 }

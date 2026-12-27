@@ -16,12 +16,15 @@ import { Popover } from "../src/popover";
 import BiblePeek from "../src/main";
 import {
   displayKey,
+  readContext,
+  contextKey,
   recommended,
   classic,
   initialDisplay,
   SharedStore,
 } from "../src/preferences";
 import { parse, references, label, lookup, formatCopy } from "../src/scripture";
+import { PassageContext } from "../src/context";
 import { books } from "../data/bible.json";
 const ref = (s: string) => parse("【" + s + "】")!;
 const labels = (s: string) => lookup(ref(s)).rows.map(label);
@@ -1182,8 +1185,8 @@ test("01–04, 06 settings previews, independent reset, all display combinations
   const settings = plugin.tab;
   settings.display();
   const el = settings.containerEl;
-  assert.equal(el.querySelectorAll("details:not([open])").length, 2);
-  assert.equal(el.querySelectorAll(".bp-sample").length, 2);
+  assert.equal(el.querySelectorAll("details:not([open])").length, 3);
+  assert.equal(el.querySelectorAll(".bp-sample").length, 3);
   const [r, b] = el.querySelectorAll("section");
   function change(parent: Element, key: string, value: string | boolean) {
     const input = parent.querySelector('[data-name="' + key + '"] input')!;
@@ -1419,5 +1422,500 @@ test("01, 05 editing a lookup into a link drops its widget without changing othe
   });
   assert.equal(root.querySelectorAll(".bp-inline").length, 0);
   view.destroy();
+  w.close();
+});
+
+test("v0.4.0 07-1a/b count readable rows, clamp both book ends, retain missing notices", () => {
+  const cases: [string, number, number, string[]][] = [
+    ["创12:2", 5, 0, ["11:29", "11:30", "11:31", "11:32", "12:1", "12:2"]],
+    ["创1:1", 50, 0, ["1:1"]],
+    ["启22:21", 0, 50, ["22:21"]],
+    ["约7:52", 0, 3, ["7:52", "7:53–8:1", "8:2", "8:3"]],
+    ["约8:2", 2, 0, ["7:52", "7:53–8:1", "8:2"]],
+    ["路1:2", 1, 1, ["1:1–2", "1:3"]],
+    ["约5:3", 0, 3, ["5:3", "5:5", "5:6", "5:7"]],
+  ];
+  for (const [s, before, after, expected] of cases) {
+    const ctx = new PassageContext(ref(s), before, after);
+    assert.deepEqual(ctx.current.rows.map(label), expected, s);
+    assert.deepEqual(ctx.current.gaps, s === "约5:3" ? ["5:4"] : []);
+  }
+});
+test("v0.4.0 07-1c normalized intervals do not fill gaps or change original copy order", () => {
+  const ctx = new PassageContext(ref("创1:3,10,18"));
+  ctx.extend(2, 0);
+  ctx.extend(0, 2);
+  assert.deepEqual(ctx.current.rows.map(label), labels("创1:1-5,8-12,16-20"));
+  ctx.extend(2, 2);
+  assert.deepEqual(ctx.current.rows.map(label), labels("创1:1-22"));
+  const reordered = new PassageContext(ref("创1:5,1-3"), 2, 2);
+  assert.deepEqual(reordered.rows("original").map(label), labels("创1:5,1-3"));
+  assert.deepEqual(reordered.rows("loaded").map(label), labels("创1:1-7"));
+});
+test("v0.4.0 04a/08-1a prepend and reset preserve selection by full verse identity", () => {
+  const ctx = new PassageContext(ref("约3:16"));
+  ctx.toggle(ctx.current.rows[0]);
+  ctx.extend(3, 0);
+  assert.deepEqual(ctx.rows("selected").map(label), ["3:16"]);
+  const auto = new PassageContext(ref("约3:16"), 2, 2);
+  auto.extend(0, 2);
+  auto.toggle(auto.current.rows.at(-1)!);
+  auto.reset();
+  assert.deepEqual(auto.current.rows.map(label), labels("约3:14-18"));
+  assert.deepEqual(auto.rows("selected").map(label), ["3:20"]);
+  assert.deepEqual([...auto.selected.keys()], ["JHN:3:20-3:20"]);
+});
+
+test("v0.4.0 01a/b, 02a, 04a, 08-1a and Ra: independent sessions, prepend, pin, reset, retry", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const options = readContext();
+  const pop = new Popover(false, () => "verse", options);
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: { writeText: (s: string) => (copied = s) },
+  });
+  root.innerHTML = "<p>【约3:16】【约3:16】</p>";
+  const cleanup = decorateReading(root, pop, (_, show) => show("inline"))!;
+  const [a, b] = root.querySelectorAll(".bp-ref");
+  a.click();
+  const first = root.querySelector(".bp-inline");
+  const verses = (el: Element) =>
+    Array.from(el.querySelectorAll(".bp-body p span"), (v) => v.textContent);
+  assert.deepEqual(verses(first), ["3:16"]);
+  first.querySelector("p").click();
+  first.querySelector(".bp-before").click();
+  first.querySelector(".bp-copy").click();
+  assert.match(copied, /^【约3:16】 /);
+  first.querySelector(".bp-after").click();
+  assert.deepEqual(verses(first), labels("约3:13-19"));
+  first.querySelector('[aria-checked="true"]').click();
+  first.querySelector(".bp-copy").click();
+  assert.match(copied, /^【约3:16】 /);
+  Object.assign(options, {
+    automatic: true,
+    before: 2,
+    after: 4,
+    autoBefore: 0,
+    autoAfter: 1,
+  });
+  b.click();
+  let second = root.querySelectorAll(".bp-inline")[1];
+  assert.deepEqual(verses(second), labels("约3:16-17"));
+  second.querySelector(".bp-before").click();
+  second.querySelector(".bp-after").click();
+  assert.deepEqual(verses(second), labels("约3:14-21"));
+  b.click();
+  Object.assign(options, { autoBefore: 2, autoAfter: 2, after: 2 });
+  b.click();
+  second = root.querySelectorAll(".bp-inline")[1];
+  second.querySelector(".bp-after").click();
+  second.querySelectorAll("p")[6].click();
+  second.querySelector(".bp-locate").click();
+  assert.deepEqual(verses(second), labels("约3:14-20"));
+  const append = d.body.append;
+  d.body.append = () => {
+    throw Error("failed");
+  };
+  second.querySelector(".bp-pin").click();
+  assert.ok(second.isConnected);
+  d.body.append = append;
+  second.querySelector(".bp-pin").click();
+  const pinned = d.querySelector(".bp-pinned");
+  assert.deepEqual(verses(pinned), labels("约3:14-20"));
+  assert.ok(!second.isConnected);
+  pinned.querySelector(".bp-reset").click();
+  assert.deepEqual(verses(pinned), labels("约3:14-18"));
+  assert.equal(pinned.querySelector(".bp-copy").textContent, "复制所选（1）");
+  pinned.querySelector(".bp-copy").click();
+  assert.match(copied, /^【约3:20】 /);
+  assert.deepEqual(verses(first), labels("约3:13-19"));
+  options.enabled = false;
+  b.click();
+  second = root.querySelectorAll(".bp-inline")[1];
+  assert.deepEqual(verses(second), ["3:16"]);
+  assert.ok(!second.querySelector(".bp-controls"));
+  pop.close();
+  cleanup();
+  w.close();
+});
+
+test("v0.4.0 02a/10a: independent quantity bounds and invalid local settings", () => {
+  const a = readContext({ before: 1, after: 50, autoBefore: 0, autoAfter: 50 });
+  assert.deepEqual(
+    [a.before, a.after, a.autoBefore, a.autoAfter],
+    [1, 50, 0, 50],
+  );
+  const b = readContext({
+    before: 0,
+    after: 51,
+    autoBefore: -1,
+    autoAfter: 0.8,
+  });
+  assert.deepEqual(b, readContext());
+  assert.ok(b.enabled && !b.automatic);
+});
+test("v0.4.0 03a/b: emphasis follows only original rows, including merged verses", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const options = readContext({
+    automatic: true,
+    autoBefore: 2,
+    autoAfter: 2,
+    navigation: "locate",
+  });
+  const pop = new Popover(false, undefined, options);
+  root.textContent = "【创1:3,5,7】【约8:1】";
+  const cleanup = decorateReading(root, pop)!;
+  const refs = root.querySelectorAll(".bp-ref");
+  refs[0].click();
+  assert.equal(d.querySelectorAll(".bp-extended p").length, 9);
+  const originals = () =>
+    [...d.querySelectorAll(".bp-original span")].map((s) => s.textContent);
+  assert.deepEqual(originals(), ["1:3", "1:5", "1:7"]);
+  assert.ok(!d.querySelector(".bp-reset"));
+  for (const i of [4, 5]) d.querySelectorAll(".bp-body p")[i].click();
+  assert.equal(d.querySelectorAll(".bp-original[aria-checked=true]").length, 1);
+  assert.equal(
+    d.querySelectorAll("p:not(.bp-original)[aria-checked=true]").length,
+    1,
+  );
+  options.navigation = "reset";
+  refs[1].click();
+  assert.ok(!d.querySelector(".bp-locate"));
+  assert.deepEqual(originals(), ["7:53–8:1"]);
+  pop.close();
+  cleanup();
+  w.close();
+});
+test("v0.4.0 08-1a/b: copy scope × content × format, saved defaults, failure and selection", async () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  let copied = "",
+    denied = false,
+    saves = 0;
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: async (s: string) => {
+        copied = s;
+        if (denied) throw Error("denied");
+      },
+    },
+  });
+  let format: "verse" | "passage" = "verse";
+  const opts = readContext();
+  const pop = new Popover(
+    false,
+    () => format,
+    opts,
+    () => saves++,
+  );
+  root.textContent = "【路1:2】";
+  const cleanup = decorateReading(root, pop)!;
+  root.querySelector(".bp-ref").click();
+  const click = (s: string) => d.querySelector(s).click();
+  click(".bp-after");
+  const rows = d.querySelectorAll(".bp-body p");
+  rows[2].click();
+  rows[1].click();
+  const menu = (scope: string, content: string, action = 0) => {
+    click(".bp-more");
+    const [a, b] = d.querySelectorAll(".bp-copy-menu select");
+    a.value = scope;
+    b.value = content;
+    d.querySelectorAll(".bp-copy-menu button")[action].click();
+    assert.equal(d.querySelector(".bp-copy-menu"), null);
+  };
+  for (const mode of ["verse", "passage"] as const) {
+    format = mode;
+    for (const [scope, source, cite] of [
+      ["original", "路1:1-2", "【路1:1-2】"],
+      ["loaded", "路1:1-5", "【路1:1-5】"],
+      ["selected", "路1:3-4", "【路1:3-4】"],
+    ]) {
+      const expected = lookup(ref(source)).rows;
+      menu(scope, "text");
+      assert.equal(copied, expected.map((r) => r.text).join("\n"));
+      menu(scope, "citation");
+      assert.equal(
+        copied,
+        mode === "passage"
+          ? cite
+          : expected
+              .map((r) => "【路" + label(r).replace("–", "-") + "】")
+              .join("\n"),
+      );
+      menu(scope, "both");
+      assert.equal(copied, formatCopy("LUK", expected, mode));
+    }
+  }
+  assert.equal(saves, 0);
+  assert.deepEqual(opts.copy, { scope: "original", content: "both" });
+  menu("loaded", "citation", 1);
+  assert.equal(saves, 1);
+  click(".bp-copy");
+  assert.equal(copied, "【路1:3-4】");
+  rows[1].click();
+  rows[2].click();
+  click(".bp-copy");
+  assert.equal(copied, "【路1:1-5】");
+  click(".bp-more");
+  const input = d.querySelector(".bp-copy-menu select");
+  assert.equal(input.value, "loaded");
+  assert.equal(input.querySelector("option[value=selected]").disabled, true);
+  input.dispatchEvent(
+    new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  assert.ok(
+    !d.querySelector(".bp-copy-menu") && d.querySelector(".bp-popover"),
+  );
+  rows[0].click();
+  denied = true;
+  menu("selected", "both");
+  await Promise.resolve();
+  assert.equal(d.querySelector(".bp-copy").textContent, "请手动复制");
+  assert.equal(rows[0].getAttribute("aria-checked"), "true");
+  pop.close();
+  cleanup();
+  w.close();
+});
+
+test("v0.4.0 02a/03b/10a/Rb: two vault-local stores, shared reload and offline restart", async () => {
+  const local = new Map<string, unknown>([[displayKey, classic]]);
+  const shared = {
+    saved: {
+      format: "passage",
+      extra: 7,
+      styles: {
+        body: { light: { numbers: false } },
+        reference: { light: { bold: true } },
+      },
+    },
+  };
+  const initial = structuredClone(shared.saved);
+  const { w, d, plugin, refs, close } = await loadPlugin(local, shared);
+  plugin.tab.display();
+  const el = plugin.tab.containerEl;
+  const input = (key: string, parent = el) =>
+    parent.querySelector('[data-name="' + key + '"] input');
+  function change(key: string, value: string | boolean, parent = el) {
+    const control = input(key, parent);
+    if (typeof value === "boolean") control.checked = value;
+    else control.value = value;
+    control.dispatchEvent(new w.Event("change"));
+  }
+  change("手动向前（条）", "2");
+  change("手动向后（条）", "4");
+  assert.equal(input("自动前文（条）"), null);
+  change("自动展示上下文", true);
+  change("自动前文（条）", "0");
+  change("自动后文（条）", "1");
+  change("自动展示上下文", false);
+  assert.equal(input("自动后文（条）"), null);
+  change("自动展示上下文", true);
+  assert.equal(input("自动前文（条）").value, "0");
+  assert.equal(input("自动后文（条）").value, "1");
+  const group = el.querySelector(".bp-emphasis");
+  const css = () => d.head.querySelector("style")!.textContent;
+  change("编辑突出配色", "dark", group);
+  change("上下文不透明度（%）", "46", group);
+  assert.match(css(), /theme-dark[^}]*--bp-context-opacity: 0.46/);
+  assert.match(css(), /--bp-context-opacity: 0.8;/);
+  group.querySelector("button").click();
+  assert.doesNotMatch(css(), /--bp-context-opacity: 0.46/);
+  assert.match(css(), /--bp-number: none/);
+  assert.match(css(), /--bp-ref-weight: bold/);
+  change("上下文不透明度（%）", "71", group);
+  refs()[0].click();
+  assert.equal(d.querySelectorAll(".bp-body p").length, 4);
+  d.querySelector(".bp-more").click();
+  d.querySelector(".bp-copy-menu select").value = "loaded";
+  d.querySelectorAll(".bp-copy-menu button")[1].click();
+  assert.deepEqual(shared.saved, initial);
+  shared.saved.format = "verse";
+  await plugin.onExternalSettingsChange();
+  assert.match(css(), /--bp-context-opacity: 0.71/);
+  change("复制经文格式", "passage");
+  await plugin.onExternalSettingsChange();
+  assert.equal(shared.saved.extra, 7);
+  assert.equal(shared.saved.format, "passage");
+  assert.deepEqual(Object.keys(shared.saved).sort(), [
+    "extra",
+    "format",
+    "styles",
+  ]);
+  assert.deepEqual(Object.keys(shared.saved.styles).sort(), [
+    "body",
+    "reference",
+  ]);
+  const prefs = local.get(contextKey) as ReturnType<typeof readContext>;
+  assert.deepEqual(
+    [prefs.before, prefs.after, prefs.autoBefore, prefs.autoAfter],
+    [2, 4, 0, 1],
+  );
+  assert.equal(prefs.copy.scope, "loaded");
+  close();
+  const other = await loadPlugin(new Map([[displayKey, classic]]), shared);
+  other.refs()[0].click();
+  assert.equal(other.d.querySelectorAll(".bp-panel p").length, 3);
+  assert.doesNotMatch(other.d.head.textContent, /--bp-context-opacity: 0.71/);
+  other.close();
+  const restarted = await loadPlugin(local, shared);
+  restarted.refs()[0].click();
+  assert.equal(restarted.d.querySelectorAll(".bp-panel p").length, 4);
+  assert.match(restarted.d.head.textContent, /--bp-context-opacity: 0.71/);
+  assert.equal(restarted.d.querySelector(".bp-copy").textContent, "复制全部");
+  restarted.close();
+});
+
+test("v0.4.0 01a/04a: partially visible row survives prepend, locate targets the original", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const pop = new Popover(false, undefined, readContext({ automatic: true }));
+  root.textContent = "【约3:16】";
+  const cleanup = decorateReading(root, pop, (_, show) => show("inline"))!;
+  root.querySelector(".bp-ref").click();
+  const body = root.querySelector(".bp-body");
+  const heights = [25, 50, 32, 45, 15, 54, 37, 29, 20, 18];
+  const original = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.parentElement !== body || !this.dataset.verse)
+      return original.call(this);
+    const i = Number(this.querySelector("span").textContent.split(":")[1]) - 10;
+    const start =
+      Number(body.firstChild.querySelector("span").textContent.split(":")[1]) -
+      10;
+    const top =
+      heights.slice(start, i).reduce((sum, h) => sum + h, 0) - body.scrollTop;
+    return new w.DOMRect(0, top, 200, heights[i]);
+  };
+  body.scrollTop = 50;
+  const y = (v: number) =>
+    body
+      .querySelector('[data-verse="JHN:3:' + v + "-3:" + v + '"]')
+      .getBoundingClientRect().top;
+  assert.equal(y(14), -5);
+  root.querySelector(".bp-before").click();
+  assert.equal(y(14), -5);
+  root.querySelector(".bp-locate").click();
+  assert.equal(y(16), 0);
+  assert.equal(body.querySelectorAll("p").length, 10);
+  cleanup();
+  w.close();
+});
+
+test("v0.4.0 Ra/Rb: editor occurrences survive mapped changes without writing or sharing state", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  const popup = new Popover(
+    false,
+    undefined,
+    readContext({ automatic: true, autoBefore: 1, autoAfter: 1 }),
+  );
+  const { extension, command, collapse } = editorSupport(popup, (_, show) =>
+    show("inline"),
+  );
+  const doc = "【约3:16】\n\n【约3:16】";
+  const view = new EditorView({
+    parent: root,
+    doc,
+    extensions: [
+      markdown(),
+      editorInfoField,
+      editorLivePreviewField,
+      extension,
+    ],
+  });
+  for (const pos of [0, doc.lastIndexOf("【")]) {
+    view.dispatch({ selection: { anchor: pos } });
+    assert.ok(command(false, fakeEditor));
+  }
+  const [first, second] = root.querySelectorAll(".bp-inline");
+  first.querySelector(".bp-original").click();
+  first.querySelector(".bp-before").click();
+  assert.equal(first.querySelectorAll("p").length, 6);
+  assert.equal(second.querySelectorAll("p").length, 3);
+  assert.equal(second.querySelectorAll('[aria-checked="true"]').length, 0);
+  assert.equal(view.state.doc.toString(), doc);
+  view.dispatch({ changes: { from: 0, insert: "甲" } });
+  assert.equal(
+    first.querySelector('[aria-checked="true"] span').textContent,
+    "3:16",
+  );
+  view.dispatch({ changes: { from: 0, to: 1, insert: "" } });
+  first.querySelector(".bp-pin").click();
+  assert.equal(d.querySelectorAll(".bp-pinned p").length, 6);
+  assert.equal(
+    d.querySelector('.bp-pinned [aria-checked="true"] span').textContent,
+    "3:16",
+  );
+  collapse(root);
+  assert.ok(!root.querySelector(".bp-inline") && d.querySelector(".bp-pinned"));
+  assert.equal(view.state.doc.toString(), doc);
+  view.destroy();
+  assert.ok(!d.querySelector(".bp-panel"));
+  w.close();
+});
+
+test("v0.4.0 07-1/08-1: original order, merge boundaries and loaded scope after reset", () => {
+  const c = new PassageContext(ref("创1:5,1-3"));
+  c.extend(2, 2);
+  assert.equal(
+    formatCopy(c.ref.book, c.rows("original"), "passage", "citation"),
+    "【创1:5,1-3】",
+  );
+  assert.equal(
+    formatCopy(c.ref.book, c.rows("loaded"), "passage", "citation"),
+    "【创1:1-7】",
+  );
+  const j = new PassageContext(ref("约7:53,8:1"));
+  j.extend(1, 1);
+  for (const row of j.current.rows.slice().reverse()) j.toggle(row);
+  j.reset();
+  assert.equal(
+    formatCopy(j.ref.book, j.rows("loaded"), "passage", "citation"),
+    "【约7:53-8:1】",
+  );
+  assert.equal(
+    formatCopy(j.ref.book, j.rows("selected"), "passage", "citation"),
+    "【约7:52-8:2】",
+  );
+  j.extend(1, 1);
+  assert.ok(j.current.rows.every((row) => j.selected.has(j.key(row))));
+});
+
+test("v0.4.0 01b: short inline prepend compensates note scroll without closing a separate window", () => {
+  const w = page(),
+    d = w.document,
+    root = d.querySelector("main")!;
+  root.className = "markdown-preview-view";
+  root.textContent = "【约3:16】";
+  const popup = new Popover();
+  const cleanup = decorateReading(root, popup, (_, show) => show("inline"))!;
+  root.querySelector(".bp-ref").click();
+  const anchor = d.createElement("span");
+  d.body.append(anchor);
+  popup.show(anchor, ref("来11:8"));
+  const body = root.querySelector(".bp-body");
+  Object.defineProperty(body, "scrollTop", { get: () => 0, set: () => {} });
+  const original = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.parentElement !== body) return original.call(this);
+    const index = Array.from(body.children).indexOf(this);
+    return new w.DOMRect(0, 30 * index - root.scrollTop, 200, 30);
+  };
+  root.querySelector(".bp-before").click();
+  assert.equal(root.scrollTop, 90);
+  root.dispatchEvent(new w.Event("scroll"));
+  assert.ok(d.querySelector(".bp-popover"));
+  root.scrollTop += 5;
+  root.dispatchEvent(new w.Event("scroll"));
+  assert.ok(!d.querySelector(".bp-popover"));
+  cleanup();
   w.close();
 });

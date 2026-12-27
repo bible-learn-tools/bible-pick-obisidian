@@ -1,10 +1,8 @@
-import {
-  formatCopy,
-  lookup,
-  label,
-  type CopyFormat,
-  type ScriptureReference,
-} from "./scripture";
+import { label, type CopyFormat, type ScriptureReference } from "./scripture";
+
+import { copyControls } from "./copy";
+import { PassageContext } from "./context";
+import { readContext, type ContextOptions } from "./preferences";
 
 interface Panel {
   fromDoubleTap: boolean;
@@ -17,76 +15,166 @@ interface Panel {
   pin: HTMLButtonElement;
 }
 
+// A scroll caused by anchoring an inline passage must not dismiss an
+// unrelated temporary window. Consume only the matching scroll position.
+const adjustments = new WeakMap<Element, number>();
+
+function bookmark(body: HTMLElement) {
+  const top = body.getBoundingClientRect().top;
+  const first = Array.from(
+    body.querySelectorAll<HTMLElement>("p[data-verse]"),
+  ).find((el) => el.getBoundingClientRect().bottom > top);
+  return {
+    top,
+    key: first?.dataset.verse,
+    offset: first ? first.getBoundingClientRect().top - top : 0,
+    scroll: body.scrollTop,
+  };
+}
+function restore(
+  body: HTMLElement,
+  point: { key?: string; scroll: number; offset: number },
+  screenTop?: number,
+) {
+  const row =
+    point.key && body.querySelector<HTMLElement>(`[data-verse="${point.key}"]`);
+  if (!row) {
+    body.scrollTop = point.scroll;
+    return;
+  }
+  const top = body.getBoundingClientRect().top;
+  const desired = (screenTop ?? top) + point.offset;
+  body.scrollTop += row.getBoundingClientRect().top - desired;
+
+  // Short inline passages can grow before their own scrollbar is needed.
+  // Compensate only the remaining displacement in the surrounding note.
+  if (screenTop === undefined || !body.closest(".bp-inline")) return;
+  const delta = row.getBoundingClientRect().top - desired;
+  if (Math.abs(delta) < 1) return;
+  const scroller =
+    body.closest(".cm-scroller, .markdown-preview-view") ??
+    body.ownerDocument.scrollingElement;
+  if (!scroller) return;
+  const previous = scroller.scrollTop;
+  scroller.scrollTop += delta;
+  if (scroller.scrollTop !== previous)
+    adjustments.set(scroller, scroller.scrollTop);
+}
+
 function buildBody(
-  doc: Document,
-  ref: ScriptureReference,
+  box: HTMLElement,
+  ctx: PassageContext,
   copy: HTMLButtonElement,
   format: () => CopyFormat,
-  selected: Set<number>,
+  options: ContextOptions,
+  save: () => void,
+  layout: () => void,
 ) {
+  const doc = box.ownerDocument;
   const body = doc.createElement("div");
   body.className = "bp-body";
   body.tabIndex = 0;
-  const { rows, gaps } = lookup(ref);
-  let revision = 0;
-  const caption = () =>
-    selected.size ? "复制所选（" + selected.size + "）" : "复制全部";
-  copy.textContent = caption();
-  rows.forEach((row, i) => {
-    const p = doc.createElement("p"),
-      number = doc.createElement("span");
-    number.textContent = label(row);
-    p.append(number, doc.createTextNode(row.text));
-    p.tabIndex = 0;
-    p.setAttribute("role", "checkbox");
-    p.setAttribute("aria-checked", String(selected.has(i)));
-    const toggle = () => {
-      revision++;
-      if (!selected.delete(i)) selected.add(i);
-      p.setAttribute("aria-checked", String(selected.has(i)));
-      copy.textContent = caption();
-    };
-    p.onclick = () => {
-      const selection = doc.getSelection();
-      if (
-        selection &&
-        !selection.isCollapsed &&
-        selection.rangeCount > 0 &&
-        selection.getRangeAt(0).intersectsNode(p)
-      )
-        return;
-      toggle();
-    };
-    p.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        if (!e.repeat) toggle();
-      }
-    };
-    body.append(p);
-  });
-  if (gaps.length) {
-    const note = doc.createElement("small");
-    note.textContent = "此版本无独立正文：" + gaps.join("、");
-    body.append(note);
+  box.append(body);
+  const updateCopy = copyControls(box, ctx, copy, format, options, save);
+  const { before, after } = options;
+  const controls = doc.createElement("div");
+  controls.className = "bp-controls";
+  function button(name: string, text: string, action: () => void) {
+    const b = doc.createElement("button");
+    b.className = "bp-" + name;
+    b.textContent = text;
+    b.onclick = action;
+    controls.append(b);
+    return b;
   }
-  copy.onclick = async () => {
-    const id = ++revision;
-    const chosen = selected.size
-      ? rows.filter((_, i) => selected.has(i))
-      : rows;
-    const text = formatCopy(ref.book, chosen, format());
-    try {
-      await doc.defaultView!.navigator.clipboard.writeText(text);
-      if (id !== revision) return;
-      copy.textContent = "已复制";
-      doc.defaultView!.setTimeout(() => {
-        if (id === revision) copy.textContent = caption();
-      }, 1300);
-    } catch {
-      if (id === revision) copy.textContent = "请手动复制";
+  function extend(before: number, after: number) {
+    const point = bookmark(body);
+    const height = box.offsetHeight;
+    ctx.extend(before, after);
+    render();
+    // Grow a floating panel upward when prepending. layout clamps to
+    // the viewport and keeps the other panel clear. Sheets already grow up.
+    if (
+      before &&
+      box.classList.contains("bp-popover") &&
+      !box.classList.contains("bp-sheet")
+    )
+      box.style.top =
+        box.getBoundingClientRect().top + height - box.offsetHeight + "px";
+    layout();
+    restore(body, point, before ? point.top : undefined);
+  }
+  const previous = button("before", "↑ 前 " + before + " 条", () =>
+    extend(before, 0),
+  );
+  const next = button("after", "↓ 后 " + after + " 条", () => extend(0, after));
+  if (options.navigation !== "reset")
+    button("locate", "定位原文", () =>
+      restore(body, {
+        key: ctx.key(ctx.original.rows[0]),
+        offset: 0,
+        scroll: 0,
+      }),
+    );
+  if (options.navigation !== "locate")
+    button("reset", "重置范围", () => {
+      ctx.reset();
+      render();
+      layout();
+      body.scrollTop = 0;
+    });
+  if (options.enabled) box.append(controls);
+
+  function render() {
+    const { rows, gaps } = ctx.current;
+    updateCopy();
+    previous.disabled = !ctx.canPrepend;
+    next.disabled = !ctx.canAppend;
+    body.classList.toggle("bp-extended", ctx.extended);
+    const fragment = doc.createDocumentFragment();
+    for (const row of rows) {
+      const p = doc.createElement("p"),
+        number = doc.createElement("span");
+      const key = ctx.key(row);
+      p.dataset.verse = key;
+      if (ctx.originals.has(key)) p.className = "bp-original";
+      number.textContent = label(row);
+      p.append(number, doc.createTextNode(row.text));
+      p.tabIndex = 0;
+      p.setAttribute("role", "checkbox");
+      p.setAttribute("aria-checked", String(ctx.selected.has(key)));
+      const toggle = () => {
+        ctx.toggle(row);
+        p.setAttribute("aria-checked", String(ctx.selected.has(key)));
+        updateCopy();
+      };
+      p.onclick = () => {
+        const selection = doc.getSelection();
+        if (
+          selection &&
+          !selection.isCollapsed &&
+          selection.rangeCount > 0 &&
+          selection.getRangeAt(0).intersectsNode(p)
+        )
+          return;
+        toggle();
+      };
+      p.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (!e.repeat) toggle();
+        }
+      };
+      fragment.append(p);
     }
-  };
+    if (gaps.length) {
+      const note = doc.createElement("small");
+      note.textContent = "此版本无独立正文：" + gaps.join("、");
+      fragment.append(note);
+    }
+    body.replaceChildren(fragment);
+  }
+  render();
   return body;
 }
 
@@ -97,6 +185,8 @@ export class Popover {
   constructor(
     readonly mobile = false,
     private readonly format: () => CopyFormat = () => "verse",
+    private readonly options: ContextOptions = readContext(),
+    private readonly save: () => void = () => {},
   ) {}
 
   private listen(doc?: Document) {
@@ -136,11 +226,19 @@ export class Popover {
   private scroll = (e: Event) => {
     if ((e.target as Element).closest?.(".bp-inline")) return;
     if (this.inside(e.target as Node)) return;
+    const scroller =
+      e.target === this.doc ? this.doc.scrollingElement : (e.target as Element);
+    if (scroller && adjustments.has(scroller)) {
+      const position = adjustments.get(scroller);
+      adjustments.delete(scroller);
+      if (position === scroller.scrollTop) return;
+    }
     if (this.mobile) this.resize();
     else this.dismiss();
   };
   private key = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.isComposing) return;
+    if ((e.target as Element).closest?.(".bp-copy-menu")) return;
     e.preventDefault();
     e.stopPropagation();
     this.remove(this.temporary ?? this.pinned!, true);
@@ -233,10 +331,11 @@ export class Popover {
         panels.reverse();
       let edge = bottom;
       const height = both
-        ? Math.min((h - 6) / 2, Math.max(155, h * 0.36))
+        ? Math.min((h - 6) / 2, Math.max(210, h * 0.38))
         : Math.min(h, Math.max(220, h * 0.62));
       for (const { box } of panels) {
         box.classList.add("bp-sheet");
+        box.classList.toggle("bp-compact", height < 225);
         box.classList.toggle("bp-upper", edge < bottom);
         box.style.width = w + "px";
         box.style.left = left + "px";
@@ -263,7 +362,7 @@ export class Popover {
     const w = x1 - x0,
       h = y1 - y0;
     if (box.classList.contains("bp-sheet")) preserve = false;
-    box.classList.remove("bp-sheet", "bp-upper");
+    box.classList.remove("bp-sheet", "bp-upper", "bp-compact");
     const r = anchor.getBoundingClientRect();
     const prev = box.getBoundingClientRect();
     const other = panel === this.temporary ? this.pinned?.box : undefined;
@@ -323,12 +422,17 @@ export class Popover {
     this.open(anchor, ref, fromDoubleTap);
   }
 
-  inline(anchor: HTMLElement, ref: ScriptureReference, collapse: () => void) {
-    const selected = new Set<number>();
-    const { box, body, pin, close } = this.content(
+  inline(
+    anchor: HTMLElement,
+    ref: ScriptureReference,
+    collapse: () => void,
+    measure?: () => void,
+  ) {
+    const { box, body, pin, close, ctx } = this.content(
       anchor.ownerDocument,
       ref,
-      selected,
+      undefined,
+      measure,
     );
     box.classList.add("bp-inline");
     box.contentEditable = "false";
@@ -340,22 +444,11 @@ export class Popover {
     pin.onclick = () => {
       // The reference may have scrolled out of a virtualized editor.
       const target = anchor.isConnected ? anchor : box;
-      const top = body.getBoundingClientRect().top;
-      const row = Array.from(body.children).findIndex(
-        (el) => el.getBoundingClientRect().bottom > top,
-      );
-      const offset =
-        row < 0 ? 0 : body.children[row].getBoundingClientRect().top - top;
+      const point = bookmark(body);
       try {
-        const result = this.open(target, ref, this.mobile, new Set(selected));
+        const result = this.open(target, ref, this.mobile, ctx);
         if (!result) return;
-        const next = result.body;
-        next.scrollTop = body.scrollTop;
-        if (row >= 0)
-          next.scrollTop +=
-            next.children[row].getBoundingClientRect().top -
-            next.getBoundingClientRect().top -
-            offset;
+        restore(result.body, point);
       } catch {
         pin.title = "钉住失败，请重试";
         return;
@@ -368,7 +461,8 @@ export class Popover {
   private content(
     doc: Document,
     ref: ScriptureReference,
-    selected: Set<number>,
+    transfer?: PassageContext,
+    measure?: () => void,
   ) {
     const box = doc.createElement("section");
     box.className = this.mobile ? "bp-panel bp-mobile" : "bp-panel";
@@ -396,23 +490,31 @@ export class Popover {
     close.className = "bp-close";
     close.setAttribute("aria-label", "关闭经文");
     header.append(group, copy, pin, close);
-    const body = buildBody(doc, ref, copy, this.format, selected);
-    box.append(header, body);
-    return { box, body, pin, close };
+    box.append(header);
+    const opts = this.options;
+    const auto = opts.enabled && opts.automatic;
+    const ctx =
+      transfer ??
+      new PassageContext(
+        ref,
+        auto ? opts.autoBefore : 0,
+        auto ? opts.autoAfter : 0,
+      );
+    const body = buildBody(box, ctx, copy, this.format, opts, this.save, () => {
+      if (box.classList.contains("bp-popover")) this.layout(true);
+      else measure?.();
+    });
+    return { box, body, pin, close, ctx };
   }
 
   private open(
     anchor: HTMLElement,
     ref: ScriptureReference,
     fromDoubleTap: boolean,
-    transfer?: Set<number>,
+    transfer?: PassageContext,
   ) {
     const doc = anchor.ownerDocument;
-    const { box, body, pin, close } = this.content(
-      doc,
-      ref,
-      transfer ?? new Set(),
-    );
+    const { box, body, pin, close } = this.content(doc, ref, transfer);
     box.classList.add("bp-popover");
     box.setAttribute("role", "dialog");
     const panel: Panel = {
