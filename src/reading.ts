@@ -44,7 +44,10 @@ export function decorateReading(
       const activate = () =>
         display("reading", (mode) => {
           if (!a.isConnected || !a.onclick) return;
+          if (popup.reader?.follow(ref)) return;
           if (expanded.has(a)) return collapse(a);
+          if (ref.kind === "chapters" && popup.reader)
+            mode = popup.reader.mode(mode);
           if (mode === "popup") {
             a.setAttribute("aria-haspopup", "dialog");
             return popup.show(a, ref);

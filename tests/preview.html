@@ -12,6 +12,8 @@ h2{font-size:18px;margin:1.8em 0 .6em} .cm-content{font:16px/2 system-ui;caret-c
 .narrow {max-width:390px}
 nav {display:flex;flex-wrap:wrap;gap:6px}
 output {font-size:14px;color:var(--text-muted)}
+aside.mock-window,aside.mock-tab {position:fixed;right:12px;top:30px;width:min(660px,90vw);height:80vh;resize:both;overflow:hidden;background:var(--background-primary);border:1px solid var(--text-accent);z-index:42;box-shadow:0 8px 32px #0003}
+aside.mock-tab { top:0; right:0; height:100vh; width:min(420px,94vw); }
 </style>
 <nav><button id="theme">切换明暗主题</button><button id="mode">切换到移动端</button><button id="width" hidden>切换到宽屏</button><label>复制格式 <select><option value="verse">逐节标注</option><option value="passage">整段标注</option></select></label></nav>
 <nav>
@@ -22,7 +24,7 @@ output {font-size:14px;color:var(--text-muted)}
 </nav>
 <div class="workspace-leaf-content">
 <h2>阅读视图</h2>
-<article class="markdown-rendered"><p>【创1:1-5】 【约3:16】 神让亚伯兰离开什么？【创12:1】 对照【来11:8】</p><p>跨章【创11:30-12:3】 和长篇【诗119:1-176】</p><p>上下文边界 【约5:3】 【约7:52】 【创1:3,5,7】 【创1:3,10,18】 【路1:2】</p><p>章节 【创12】 【创1,3,5】 【诗篇】 【诗1-150】 【诗119】 【约三】 【约3】 【犹】 【犹1:3】 无效【犹3】【创12:】</p></article>
+<article class="markdown-rendered"><p>【创1:1-5】 【约3:16】 神让亚伯兰离开什么？【创12:1】 对照【来11:8】 【彼后1:5】</p><p>跨章【创11:30-12:3】 和长篇【诗119:1-176】</p><p>上下文边界 【约5:3】 【约7:52】 【创1:3,5,7】 【创1:3,10,18】 【路1:2】</p><p>章节 【创12】 【创1,3,5】 【诗篇】 【诗1-150】 【诗119】 【约三】 【约3】 【犹】 【犹1:3】 无效【犹3】【创12:】</p></article>
 <h2>CodeMirror 实时预览</h2>
 <main></main>
 <div id="simulation" hidden>

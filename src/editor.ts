@@ -56,7 +56,12 @@ export function editorSupport(popup: Popover, display: Display = popupOnly) {
   // On mobile, compatibility mousedown events cannot identify a real mouse.
   const pressEvent = popup.mobile ? "pointerdown" : "mousedown";
   const views = new Set<EditorView>();
-  function activate(view: EditorView, anchor: HTMLElement, touch = false) {
+  function activate(
+    view: EditorView,
+    anchor: HTMLElement,
+    touch = false,
+    previewOnly = false,
+  ) {
     const ref = parse(anchor.dataset.bpRaw!);
     if (!ref) return;
     display("editor", (mode) => {
@@ -67,6 +72,9 @@ export function editorSupport(popup: Popover, display: Display = popupOnly) {
         anchor.dataset.bpRaw !== ref.raw
       )
         return;
+      if (!previewOnly && popup.reader?.follow(ref)) return;
+      if (ref.kind === "chapters" && popup.reader)
+        mode = popup.reader.mode(mode);
       if (mode === "inline") togglePassage(view, popup, anchor, ref);
       else popup.show(anchor, ref, touch);
     });
@@ -206,7 +214,7 @@ export function editorSupport(popup: Popover, display: Display = popupOnly) {
       if (!anchor) continue;
       const ref = parse(anchor.dataset.bpRaw!);
       if (!ref) continue;
-      if (!checking) activate(view, anchor);
+      if (!checking) activate(view, anchor, false, true);
       return true;
     }
     return false;

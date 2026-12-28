@@ -4,6 +4,7 @@ import {
   passages,
   index,
   lookup,
+  type Book,
   type ScriptureReference,
   type Verse,
 } from "./scripture";
@@ -41,7 +42,9 @@ function page(ref: ScriptureReference, chapter?: number) {
 
 export class PassageContext {
   readonly originals: Set<string>;
-  private readonly initial;
+  private initial;
+  // Reader jumps can leave a book temporarily. Copies still use only the active book.
+  private readerChoices?: Map<Book, Map<string, Verse>>;
   private readonly originSelection = new Map<string, Verse>();
   selected = this.originSelection;
   private sequence: ScriptureReference;
@@ -60,6 +63,32 @@ export class PassageContext {
     this.originals = new Set(this.current.rows.map((row) => this.key(row)));
     if (ref.kind === "verses" && (before || after)) this.extend(before, after);
     this.initial = this.current;
+  }
+
+  fork(range: boolean) {
+    const next = new PassageContext(this.ref);
+    next.navigate(this.sequence, this.chapter);
+    // Snapshots are replaced, never mutated by navigation or extension.
+    if (range) {
+      next.initial = this.initial;
+      next.current = this.current;
+    }
+    return next;
+  }
+  inheritChoices(source?: PassageContext) {
+    const choices = (this.readerChoices = new Map<Book, Map<string, Verse>>());
+    if (source?.readerChoices) {
+      for (const [book, rows] of source.readerChoices)
+        choices.set(book, new Map(rows));
+    } else if (source) {
+      choices.set(source.active.book, new Map(source.selected));
+    }
+    this.selected = this.bookChoices(this.active.book);
+  }
+  private bookChoices(book: Book) {
+    const choices = this.readerChoices!;
+    if (!choices.has(book)) choices.set(book, new Map());
+    return choices.get(book)!;
   }
 
   get chapter() {
@@ -90,8 +119,11 @@ export class PassageContext {
   navigate(ref: ScriptureReference, chapter?: number) {
     if (ref.book !== this.active.book) {
       // Never mix selected rows from different books in one copy operation.
-      this.selected =
-        ref.book === this.ref.book ? this.originSelection : new Map();
+      this.selected = this.readerChoices
+        ? this.bookChoices(ref.book)
+        : ref.book === this.ref.book
+          ? this.originSelection
+          : new Map();
     }
     this.sequence = ref;
     this.active = page(ref, chapter);

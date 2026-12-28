@@ -1,6 +1,12 @@
+import {
+  Plugin,
+  TestWorkspace,
+  editorInfoField,
+  editorLivePreviewField,
+} from "./obsidian";
+import { Reader } from "../src/reader";
 import { EditorView } from "@codemirror/view";
 import { markdown } from "@codemirror/lang-markdown";
-import { editorInfoField, editorLivePreviewField } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
 import { Popover } from "../src/popover";
@@ -16,6 +22,21 @@ const pop = new Popover(
   () =>
     document.querySelector("select")!.value === "passage" ? "passage" : "verse",
   options,
+);
+const workspace = new TestWorkspace(
+  document.querySelector(".workspace-leaf-content")!,
+);
+const mock = new Plugin();
+mock.app = {
+  workspace,
+  loadLocalStorage: (key: string) =>
+    JSON.parse(localStorage.getItem(key) ?? "null"),
+  saveLocalStorage: (key: string, data: unknown) =>
+    localStorage.setItem(key, JSON.stringify(data)),
+};
+new Reader(mock as any, pop);
+workspace.on("active-leaf-change", () =>
+  pop.cover(workspace.activeLeaf !== workspace.note),
 );
 const display: Display = (view, show) =>
   show(

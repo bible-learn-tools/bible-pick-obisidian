@@ -9,6 +9,8 @@ import {
   editorInfoField,
   editorLivePreviewField,
   fakeEditor,
+  TestWorkspace,
+  Platform,
 } from "./obsidian";
 import { decorateReading } from "../src/reading";
 import { editorSupport } from "../src/editor";
@@ -1130,14 +1132,7 @@ async function loadPlugin(local = new Map(), data = { saved: null as any }) {
   const app = {
     loadLocalStorage: (key: string) => local.get(key) ?? null,
     saveLocalStorage: (key: string, value: unknown) => local.set(key, value),
-    workspace: {
-      on() {},
-      updateOptions() {},
-      activeLeaf: {
-        getViewState: () => ({ state: { mode: "preview" } }),
-        view: { containerEl: root },
-      },
-    },
+    workspace: new TestWorkspace(root),
   };
   Object.assign(plugin, {
     app,
@@ -1154,7 +1149,17 @@ async function loadPlugin(local = new Map(), data = { saved: null as any }) {
     plugin.unload();
     w.close();
   };
-  return { w, d, root, plugin, refs, close, local, data };
+  return {
+    w,
+    d,
+    root,
+    plugin,
+    refs,
+    close,
+    local,
+    data,
+    workspace: app.workspace,
+  };
 }
 
 test("11a–f install evidence, no startup prompt, both choices persist across restart", async () => {
@@ -2383,4 +2388,799 @@ test("v0.4.1 Rb: restart retains separate local chapter defaults, never the navi
     close();
   }
   assert.deepEqual(shared.saved, original);
+});
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+const readerKey = "bible-peek:reader";
+async function readingHost(options = {}, display = classic) {
+  const host = await loadPlugin(
+    new Map<string, unknown>([
+      [displayKey, display],
+      [readerKey, options],
+    ]),
+  );
+  const q = (s: string) => host.d.querySelector(s)!;
+  const click = (s: string) => {
+    const el = q(s);
+    // Exercise the public entry point even in jsdom, where hidden buttons
+    // can be activated by HTMLElement.click().
+    if (el.closest(".bp-action-menu[hidden]")) {
+      el.closest(".bp-panel").querySelector(".bp-actions-toggle").click();
+    }
+    el.click();
+  };
+  const count = (s: string) => host.d.querySelectorAll(s).length;
+  return { ...host, q, click, count };
+}
+test("v0.4.2 06a: popout document, tab, popout, native close and explicit resume after restart", async () => {
+  const { workspace, refs, q, click, local, d, close } = await readingHost();
+  const other = new JSDOM("<body></body>", { pretendToBeVisual: true }).window;
+  workspace.windowDocument = other.document;
+  workspace.emit("window-open", null, other);
+  refs()[0].click();
+  click(".bp-transfer");
+  await settle();
+  const inWindow = (s: string) => other.document.querySelector(s)!;
+  assert.ok(inWindow("style"));
+  inWindow(".bp-title").click();
+  const input = inWindow(".bp-picker input");
+  input.value = "约3";
+  input.dispatchEvent(
+    new other.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
+  inWindow(".bp-body p:nth-child(16)").click();
+  inWindow(".bp-body").scrollTop = 318;
+  inWindow(".bp-switch").click();
+  await settle();
+  assert.equal(workspace.leaves.size, 2);
+  assert.equal(other.document.querySelector(".bp-reader"), null);
+  assert.equal(q(".mock-tab .bp-body").scrollTop, 318);
+  assert.equal(q('.bp-reader [aria-checked="true"] span').textContent, "3:16");
+  assert.equal(local.get(readerKey).bounds.size.width, other.outerWidth);
+  click(".bp-switch");
+  await settle();
+  assert.equal(workspace.leaves.size, 2);
+  assert.equal(d.querySelector(".bp-reader"), null);
+  assert.equal(inWindow(".bp-body").scrollTop, 318);
+  assert.equal(inWindow(".bp-copy").textContent, "复制所选（1）");
+  workspace.activeLeaf.detach();
+  assert.equal(local.get(readerKey).last.raw, "【约3】");
+  workspace.emit("window-close", null, other);
+  assert.equal(other.document.querySelector("style"), null);
+  other.close();
+  close();
+  const boot = await loadPlugin(local);
+  assert.equal(boot.workspace.leaves.size, 1);
+  boot.refs()[1].click();
+  boot.d.querySelector(".bp-actions-toggle").click();
+  boot.d.querySelector(".bp-transfer").click();
+  await settle();
+  assert.ok(boot.d.querySelector(".mock-window"));
+  assert.deepEqual(boot.workspace.bounds, local.get(readerKey).bounds);
+  boot.d.querySelector(".bp-reader .bp-title").click();
+  [...boot.d.querySelectorAll(".bp-picker button")]
+    .find((b) => b.textContent === "上次位置")
+    .click();
+  assert.equal(boot.d.querySelector(".bp-reader .bp-body").scrollTop, 318);
+  assert.equal(boot.d.querySelector(".bp-reader [aria-checked=true]"), null);
+  boot.close();
+});
+
+test("v0.4.2 06-1a: linked columns, steps, direct chapter, short names and per-view chapter override", async () => {
+  const { plugin, root, refs, q, click, close, d, w } = await readingHost({
+    short: true,
+    chapters: "inline",
+  });
+  const article = d.createElement("article");
+  root.append(article);
+  article.textContent = "【约3】【创12】";
+  plugin.process(article, { addChild() {} });
+  article.querySelector(".bp-ref").click();
+  click(".bp-inline .bp-title");
+  assert.equal(q(".bp-books button").textContent, "创");
+  assert.equal(q(".bp-chapters [aria-pressed=true]").textContent, "3");
+  click(".bp-books button");
+  assert.equal(d.querySelectorAll(".bp-chapters button").length, 50);
+  click(".bp-chapters button:nth-child(12)");
+  assert.equal(q(".bp-picker").dataset.step, "verse");
+  assert.equal(d.querySelectorAll(".bp-verses button").length, 21);
+  click(".bp-repick");
+  assert.equal(q(".bp-picker").dataset.step, "chapter");
+  click(".bp-chapters button:nth-child(1)");
+  click(".bp-verses button:nth-child(3)");
+  assert.equal(q(".bp-inline strong").textContent, "创世记 1:2");
+  plugin.tab.display();
+  for (const [name, value] of [
+    ["使用书卷简称", false],
+    ["点章号直接阅读", true],
+  ] as const) {
+    const field = plugin.tab.containerEl.querySelector(
+      '[data-name="' + name + '"] input',
+    );
+    field.checked = value;
+    field.dispatchEvent(new w.Event("change"));
+  }
+  click(".bp-inline .bp-title");
+  assert.equal(q(".bp-books button").textContent, "创世记");
+  click(".bp-chapters button:nth-child(2)");
+  assert.equal(q(".bp-inline strong").textContent, "创世记 第2章");
+  refs()[0].click();
+  assert.ok(q(".bp-popover"));
+  close();
+});
+
+test("v0.4.2 06-1b: 21 different chapters, revisit, clear, persisted opt out and restart", async () => {
+  const { plugin, refs, q, click, local, w, close } = await readingHost();
+  refs()[0].click();
+  click(".bp-whole");
+  for (let i = 0; i < 20; i++) click(".bp-next-chapter");
+  const recent = () => local.get(readerKey).recent;
+  assert.equal(recent().length, 20);
+  assert.equal(recent()[0], "【创21】");
+  assert.equal(recent().at(-1), "【创2】");
+  click(".bp-title");
+  const select = q('[aria-label="最近阅读"]');
+  select.value = "【创2】";
+  select.dispatchEvent(new w.Event("change"));
+  assert.equal(q(".bp-title strong").textContent, "创世记 第2章");
+  assert.equal(new Set(recent()).size, 20);
+  assert.equal(recent()[0], "【创2】");
+  plugin.tab.display();
+  const row = plugin.tab.containerEl.querySelector(
+    '[data-name="记录最近阅读"]',
+  );
+  row.querySelector("button").click();
+  assert.deepEqual(recent(), []);
+  row.querySelector("input").checked = false;
+  row.querySelector("input").dispatchEvent(new w.Event("change"));
+  click(".bp-next-chapter");
+  close();
+  const reboot = await loadPlugin(local);
+  reboot.refs()[0].click();
+  reboot.d.querySelector(".bp-title").click();
+  assert.equal(reboot.d.querySelector('[aria-label="最近阅读"]'), null);
+  assert.deepEqual(recent(), []);
+  reboot.close();
+});
+
+test("v0.4.2 09-1a: cancel pending, fail creation/reveal/switch and keep both sides intact", async () => {
+  const { refs, workspace, q, click, count, close } = await readingHost();
+  refs()[0].click();
+  click(".bp-body p");
+  workspace.opening = async () => {
+    throw Error("denied");
+  };
+  click(".bp-transfer");
+  await settle();
+  assert.equal(workspace.leaves.size, 1);
+  assert.equal(q(".bp-copy").textContent, "复制所选（1）");
+  let finish!: () => void;
+  workspace.opening = () => new Promise<void>((resolve) => (finish = resolve));
+  click(".bp-transfer");
+  await settle();
+  click(".bp-transfer");
+  finish();
+  await settle();
+  assert.equal(workspace.leaves.size, 1);
+  assert.equal(count(".bp-reader"), 0);
+  workspace.opening = undefined;
+  click(".bp-transfer");
+  await settle();
+  assert.equal(count(".bp-popover"), 0);
+  workspace.setActiveLeaf(workspace.note);
+  refs()[1].click();
+  const old = q(".bp-reader");
+  const source = q(".bp-popover");
+  workspace.revealLeaf = async () => {
+    throw Error("refused");
+  };
+  click(".bp-popover .bp-transfer");
+  await settle();
+  click(".bp-switch");
+  await settle();
+  assert.equal(q(".bp-reader"), old);
+  assert.equal(q(".bp-popover"), source);
+  assert.equal(q(".bp-reader .bp-copy").textContent, "复制所选（1）");
+  assert.equal(workspace.leaves.size, 2);
+  close();
+});
+
+test("v0.4.2 09-1b: independently disable position, range or selection and detach kept choices", async () => {
+  for (const off of ["position", "range", "choices", "none"]) {
+    const { refs, q, click, count, close } = await readingHost({
+      [off]: false,
+      keep: true,
+    });
+    refs()[0].click();
+    click(".bp-after");
+    click(".bp-body p");
+    q(".bp-body").scrollTop = 127;
+    assert.ok(q(".bp-default").classList.contains("bp-keep"));
+    click(".bp-keep");
+    await settle();
+    assert.equal(
+      q(".bp-reader .bp-body").scrollTop,
+      off === "position" ? 0 : 127,
+    );
+    assert.equal(count(".bp-reader .bp-body p"), off === "range" ? 3 : 6);
+    assert.equal(
+      count(".bp-reader [aria-checked=true]"),
+      off === "choices" ? 0 : 1,
+    );
+    click(".bp-reader .bp-body p:nth-child(2)");
+    click(".bp-popover .bp-body p");
+    assert.equal(
+      count(".bp-reader [aria-checked=true]"),
+      off === "choices" ? 1 : 2,
+    );
+    if (off === "choices") {
+      click(".bp-popover .bp-keep");
+      await settle();
+      assert.equal(count(".bp-reader [aria-checked=true]"), 1);
+    }
+    close();
+  }
+});
+
+test("v0.4.2 09-2a, 11a: three entry points, same citation in separate blocks, one reader, scoped transfer", async () => {
+  const { root, refs, plugin, q, click, count, workspace, close, d } =
+    await readingHost({ chapters: "inline" });
+  const extra = d.createElement("article");
+  extra.textContent = "【创1】【创1】";
+  root.append(extra);
+  plugin.process(extra, { addChild() {} });
+  for (const a of extra.querySelectorAll(".bp-ref")) a.click();
+  click(".bp-inline .bp-body p");
+  refs()[0].click();
+  click(".bp-popover .bp-pin");
+  refs()[1].click();
+  assert.equal(count(".bp-inline"), 2);
+  assert.equal(count(".bp-popover"), 2);
+  click(".bp-pinned .bp-keep");
+  await settle();
+  assert.equal(count(".bp-popover"), 2);
+  workspace.setActiveLeaf(workspace.note);
+  click(".bp-inline .bp-transfer");
+  await settle();
+  assert.equal(count(".bp-inline"), 1);
+  assert.equal(count(".bp-inline [aria-checked=true]"), 0);
+  assert.equal(count(".bp-reader [aria-checked=true]"), 1);
+  assert.equal(count(".bp-popover"), 2);
+  workspace.setActiveLeaf(workspace.note);
+  click(".bp-popover:not(.bp-pinned) .bp-transfer");
+  await settle();
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  assert.equal(count(".bp-pinned"), 1);
+  assert.equal(count(".bp-popover"), 1);
+  assert.equal(workspace.leaves.size, 2);
+  workspace.setActiveLeaf(workspace.note);
+  click(".bp-pinned .bp-transfer");
+  await settle();
+  assert.equal(count(".bp-popover"), 0);
+  assert.equal(count(".bp-reader"), 1);
+  click(".bp-reader .bp-close");
+  refs()[1].click();
+  assert.equal(count(".bp-reader"), 0);
+  assert.equal(count(".bp-popover"), 1);
+  assert.equal(plugin.commands.size, 3);
+  close();
+});
+
+test("v0.4.2 09-2b, Ra: tab round trip, null file, Esc order, native close, note change and unloading", async () => {
+  const { workspace, refs, q, click, count, close, w, d, plugin } =
+    await readingHost({ host: "tab" });
+  refs()[0].click();
+  click(".bp-pin");
+  refs()[1].click();
+  const pinned = q(".bp-pinned");
+  click(".bp-keep");
+  await settle();
+  const tab = workspace.activeLeaf;
+  const esc = (target: Element | Document, composing = false) =>
+    target.dispatchEvent(
+      new w.KeyboardEvent("keydown", {
+        key: "Escape",
+        isComposing: composing,
+        bubbles: true,
+      }),
+    );
+  workspace.emit("file-open", null);
+  assert.ok(pinned.hidden);
+  assert.equal(count(".bp-popover"), 2);
+  workspace.setActiveLeaf(workspace.note);
+  assert.equal(pinned.hidden, false);
+  workspace.setActiveLeaf(tab);
+  click(".bp-reader .bp-title");
+  esc(q(".bp-picker input"), true);
+  assert.ok(q(".bp-picker"));
+  esc(q(".bp-picker input"));
+  assert.equal(count(".bp-picker"), 0);
+  esc(q(".bp-reader"));
+  assert.equal(count(".bp-reader"), 0);
+  assert.equal(count(".bp-popover"), 2);
+  esc(d);
+  assert.equal(count(".bp-popover"), 1);
+  assert.equal(q(".bp-pinned"), pinned);
+  click(".bp-keep");
+  await settle();
+  workspace.activeLeaf.detach();
+  assert.equal(count(".bp-pinned"), 1);
+  workspace.note.file = "另一篇.md";
+  workspace.emit("file-open", { path: workspace.note.file });
+  assert.equal(count(".bp-popover"), 0);
+  refs()[0].click();
+  click(".bp-keep");
+  await settle();
+  const toggle = plugin.commands.get("toggle-preview").callback;
+  toggle();
+  assert.equal(count(".bp-panel,.bp-ref"), 0);
+  toggle();
+  assert.equal(count(".bp-ref"), 2);
+  refs()[0].click();
+  assert.equal(count(".bp-popover"), 1);
+  close();
+  assert.ok([...workspace.events.values()].every((set) => !set.size));
+  assert.equal(workspace.factories.size, 0);
+  assert.equal(workspace.leaves.size, 1);
+});
+
+test("v0.4.2 09-3a: independent, locked, following, failed render, editing and closed fallbacks", async () => {
+  const { workspace, refs, q, click, count, close, d } = await readingHost(
+    { host: "tab" },
+    recommended,
+  );
+  refs()[0].click();
+  click(".bp-transfer");
+  await settle();
+  workspace.setActiveLeaf(workspace.note);
+  refs()[1].click();
+  assert.equal(count(".bp-inline"), 1);
+  click(".bp-inline .bp-close");
+  click(".bp-follow");
+  click(".bp-lock");
+  refs()[1].click();
+  assert.equal(q(".bp-reader strong").textContent, "创世记 1:1-3");
+  assert.equal(count(".bp-inline"), 1);
+  click(".bp-inline .bp-close");
+  click(".bp-lock");
+  refs()[1].focus();
+  refs()[1].click();
+  assert.equal(d.activeElement, refs()[1]);
+  assert.equal(workspace.activeLeaf, workspace.note);
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  assert.ok(q(".bp-reader .bp-extended .bp-original"));
+  assert.equal(count(".bp-inline"), 0);
+  const host = q(".bp-reader-host");
+  const append = host.append;
+  host.append = () => {
+    throw Error("render failed");
+  };
+  refs()[0].click();
+  host.append = append;
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  assert.equal(count(".bp-inline"), 1);
+  click(".bp-inline .bp-close");
+  click(".bp-reader .bp-title");
+  refs()[0].click();
+  assert.ok(q(".bp-picker"));
+  assert.equal(count(".bp-inline"), 1);
+  click(".bp-reader .bp-close");
+  refs()[1].click();
+  assert.equal(count(".bp-inline"), 2);
+  assert.equal(count(".bp-reader"), 0);
+  close();
+});
+
+test("v0.4.2 09-3b: follow keeps pin and choices across books, explicit transfer replaces or clears", async () => {
+  const { workspace, refs, click, q, count, close } = await readingHost();
+  refs()[0].click();
+  click(".bp-body p");
+  click(".bp-pin");
+  click(".bp-keep");
+  await settle();
+  click(".bp-follow");
+  workspace.setActiveLeaf(workspace.note);
+  const pin = q(".bp-pinned");
+  refs()[1].click();
+  assert.equal(count(".bp-popover"), 1);
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  assert.equal(count(".bp-reader [aria-checked=true]"), 0);
+  refs()[0].click();
+  assert.equal(count(".bp-reader [aria-checked=true]"), 1);
+  assert.equal(q(".bp-pinned"), pin);
+  click(".bp-reader .bp-body p:nth-child(2)");
+  assert.equal(count(".bp-reader [aria-checked=true]"), 2);
+  assert.equal(count(".bp-pinned [aria-checked=true]"), 1);
+  click(".bp-pinned .bp-keep");
+  await settle();
+  assert.equal(count(".bp-reader [aria-checked=true]"), 1);
+  click(".bp-pinned .bp-body p");
+  click(".bp-pinned .bp-keep");
+  await settle();
+  assert.equal(count(".bp-reader [aria-checked=true]"), 0);
+  close();
+});
+
+test("v0.4.2 11a, Ra: real CodeMirror click follows, cursor command stays local, no doc transaction or selection change", async () => {
+  const { plugin, root, refs, workspace, click, q, close, w } =
+    await readingHost({ follow: true, host: "tab" }, recommended);
+  const doc = "【来11:8】";
+  const view = new EditorView({
+    parent: root,
+    doc,
+    extensions: [
+      markdown(),
+      editorLivePreviewField,
+      editorInfoField,
+      plugin.extension,
+    ],
+  });
+  const anchor = view.dom.querySelector(".bp-ref")!;
+  // As in the editor baseline, isolate the capture handler from jsdom's native selection emulation.
+  anchor.addEventListener("mousedown", (e) => e.stopPropagation());
+  const lookup = () => {
+    anchor.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true }));
+    anchor.dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+  };
+  refs()[0].click();
+  click(".bp-inline .bp-transfer");
+  await settle();
+  workspace.setActiveLeaf(workspace.note);
+  const cmd = plugin.commands.get("show-at-cursor").editorCheckCallback;
+  assert.ok(cmd(false, fakeEditor));
+  assert.equal(q(".bp-popover strong").textContent, "希伯来书 11:8");
+  assert.equal(q(".bp-reader strong").textContent, "创世记 1:1-3");
+  click(".bp-popover .bp-close");
+  view.focus();
+  const before = view.state.selection;
+  lookup();
+  assert.ok(view.hasFocus);
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  assert.equal(view.state.doc.toString(), doc);
+  assert.ok(view.state.selection.eq(before));
+  view.destroy();
+  close();
+});
+
+test("v0.4.2 Ra: mobile full screen, keyboard-free return and tab transfer preserve original preview", async () => {
+  Platform.isMobile = true;
+  try {
+    const { refs, q, click, count, close, d } = await readingHost(
+      {},
+      recommended,
+    );
+    readingClick(refs()[0], 100);
+    readingClick(refs()[0], 160);
+    assert.equal(count(".bp-inline"), 1);
+    click(".bp-keep");
+    await settle();
+    assert.equal(q(".bp-fullscreen .bp-close").textContent, "返回");
+    click(".bp-reader .bp-body p");
+    click(".bp-switch");
+    await settle();
+    assert.equal(count(".bp-fullscreen"), 0);
+    assert.equal(count(".mock-tab [aria-checked=true]"), 1);
+    click(".bp-switch");
+    await settle();
+    click(".bp-fullscreen .bp-close");
+    assert.equal(count(".bp-reader"), 0);
+    assert.equal(count(".bp-inline"), 1);
+    assert.equal(
+      d.activeElement.matches("input,textarea,[contenteditable=true]"),
+      false,
+    );
+    close();
+  } finally {
+    Platform.isMobile = false;
+  }
+});
+
+test("v0.4.2 Rb, 11a: independent vault storage, no auto reader or restored choices, preserve shared data and fixture bytes", async () => {
+  const fixture = readFileSync("test-vault/示例笔记.md");
+  const shared = {
+    saved: {
+      format: "passage",
+      styles: { body: { light: { bold: true } } },
+      foreign: { n: 1 },
+    },
+  };
+  const original = JSON.stringify(shared);
+  const local = new Map<string, unknown>([[displayKey, classic]]);
+  const first = await loadPlugin(local, shared);
+  first.refs()[0].click();
+  first.d.querySelector(".bp-actions-toggle").click();
+  first.d.querySelector(".bp-transfer").click();
+  await settle();
+  first.d.querySelector(".bp-follow").click();
+  first.d.querySelector(".bp-body p").click();
+  first.close();
+  assert.equal(local.get(readerKey).follow, true);
+  assert.doesNotMatch(
+    JSON.stringify(local.get(readerKey)),
+    /selected|创世记|起初，神/,
+  );
+  assert.equal(JSON.stringify(shared), original);
+  for (const storage of [new Map([[displayKey, classic]]), local]) {
+    const next = await loadPlugin(storage, shared);
+    assert.equal(next.d.querySelector(".bp-reader"), null);
+    next.refs()[1].click();
+    assert.ok(next.d.querySelector(".bp-popover"));
+    next.d.querySelector(".bp-actions-toggle").click();
+    next.d.querySelector(".bp-keep").click();
+    await settle();
+    assert.equal(
+      next.d.querySelector(".bp-follow").getAttribute("aria-pressed"),
+      String(storage === local),
+    );
+    assert.equal(next.d.querySelector("[aria-checked=true]"), null);
+    assert.equal(
+      storage.get(readerKey).recent.length,
+      storage === local ? 2 : 1,
+    );
+    assert.match(
+      next.d.head.querySelector("style").textContent,
+      /--bp-weight: bold/,
+    );
+    next.close();
+  }
+  assert.deepEqual(fixture, readFileSync("test-vault/示例笔记.md"));
+  assert.deepEqual(fixture, readFileSync("示例笔记.md"));
+});
+
+test("v0.4.2 09-2b: source leaf removal disposes its pin, orphan views rejected and pending unload cancels", async () => {
+  const { root, workspace, refs, click, count, plugin, close } =
+    await readingHost();
+  const orphan = workspace.getLeaf("tab");
+  await orphan.setViewState({ type: "bible-peek-reader" });
+  await settle();
+  assert.equal(workspace.leaves.size, 1);
+  root.className = "workspace-leaf";
+  refs()[0].click();
+  click(".bp-pin");
+  root.remove();
+  workspace.emit("layout-change");
+  assert.equal(count(".bp-pinned"), 0);
+  document.body.append(root);
+  refs()[0].click();
+  let finish!: () => void;
+  workspace.opening = () => new Promise<void>((resolve) => (finish = resolve));
+  click(".bp-keep");
+  await settle();
+  plugin.commands.get("toggle-preview").callback();
+  finish();
+  await settle();
+  assert.equal(count(".bp-panel"), 0);
+  assert.equal(workspace.leaves.size, 1);
+  close();
+});
+
+test("v0.4.2 09-3a, 09-2b: locked 创12:1, follow 来11:8 in a hidden tab, restore target when visible and recycle note leaf", async () => {
+  const { workspace, root, plugin, click, q, count, close, d } =
+    await readingHost({ host: "tab" });
+  const article = d.createElement("article");
+  root.append(article);
+  article.textContent = "【创12:1】【来11:8】【诗篇】";
+  plugin.process(article, { addChild() {} });
+  const [gen, heb, ps] = article.querySelectorAll(".bp-ref");
+  gen.click();
+  click(".bp-pin");
+  click(".bp-keep");
+  await settle();
+  const tab = workspace.activeLeaf;
+  click(".bp-follow");
+  click(".bp-lock");
+  workspace.setActiveLeaf(workspace.note);
+  heb.click();
+  assert.equal(q(".bp-reader strong").textContent, "创世记 12:1");
+  assert.equal(
+    q(".bp-popover:not(.bp-pinned) strong").textContent,
+    "希伯来书 11:8",
+  );
+  click(".bp-popover:not(.bp-pinned) .bp-close");
+  click(".bp-lock");
+  heb.click();
+  assert.equal(count(".bp-popover"), 1);
+  assert.equal(q(".bp-pinned strong").textContent, "创世记 12:1");
+  const body = q(".bp-reader .bp-body");
+  assert.equal(q(".bp-reader strong").textContent, "希伯来书 11:8");
+  Object.defineProperty(body, "clientHeight", { value: 350 });
+  body.querySelector("p").getBoundingClientRect = () => ({
+    top: 140,
+    bottom: 180,
+  });
+  workspace.setActiveLeaf(tab);
+  assert.equal(body.scrollTop, 140);
+  workspace.setActiveLeaf(workspace.note);
+  ps.click();
+  assert.equal(count(".bp-popover .bp-picker"), 1);
+  assert.equal(count(".bp-reader .bp-picker"), 0);
+  workspace.setActiveLeaf(tab);
+  workspace.note.file = "替换后的笔记.md";
+  workspace.emit("layout-change");
+  assert.equal(count(".bp-popover"), 0);
+  assert.equal(count(".bp-reader"), 1);
+  close();
+});
+
+test("v0.4.2 09-1a/b: repeated clicks during reveal, cancelled existing reader, independent ranges and original order", async () => {
+  const { workspace, refs, root, plugin, click, q, count, close, d } =
+    await readingHost({ host: "tab" });
+  refs()[0].click();
+  click(".bp-transfer");
+  await settle();
+  click(".bp-reader .bp-body p");
+  const old = q(".bp-reader");
+  workspace.setActiveLeaf(workspace.note);
+  refs()[1].click();
+  const reveal = workspace.revealLeaf;
+  let finish!: () => void;
+  workspace.revealLeaf = () =>
+    new Promise<void>((resolve) => (finish = resolve));
+  click(".bp-transfer");
+  click(".bp-keep");
+  click(".bp-transfer");
+  finish();
+  await settle();
+  assert.equal(q(".bp-reader"), old);
+  assert.equal(count(".bp-reader [aria-checked=true]"), 1);
+  assert.ok(q(".bp-popover"));
+  workspace.revealLeaf = reveal;
+  click(".bp-popover .bp-close");
+  const extra = d.createElement("article");
+  extra.textContent = "【创1,3,5】";
+  root.append(extra);
+  plugin.process(extra, { addChild() {} });
+  extra.querySelector(".bp-ref").click();
+  click(".bp-popover .bp-next-chapter");
+  click(".bp-keep");
+  await settle();
+  click(".bp-reader .bp-next-chapter");
+  assert.equal(q(".bp-reader strong").textContent, "创世记 第5章");
+  assert.equal(q(".bp-popover strong").textContent, "创世记 第3章");
+  click(".bp-reader .bp-return");
+  assert.equal(q(".bp-reader strong").textContent, "创世记 第1章");
+  close();
+});
+
+test("v0.4.2 四键: verse preview, context menu, chapter return, pin and independent reader", async () => {
+  const { plugin, root, d, click, q, close } = await readingHost();
+  const sample = d.createElement("article");
+  root.append(sample);
+  sample.textContent = "【彼后1:5】";
+  plugin.process(sample, { addChild() {} });
+  sample.querySelector(".bp-ref").click();
+  const panel = q(".bp-popover");
+  const nav = () =>
+    [...panel.querySelectorAll(".bp-nav button:not([hidden])")].map(
+      (b) => b.textContent,
+    );
+  const menu = q(".bp-action-menu");
+  const items = () =>
+    [...menu.querySelectorAll("button:not([hidden])")].map(
+      (b) => b.classList[0],
+    );
+  const four = ["↑ 前 3 条", "↓ 后 3 条", "整章", "更多 ⋯"];
+  assert.deepEqual(nav(), four);
+  assert.ok(menu.hidden);
+  click(".bp-actions-toggle");
+  assert.equal(menu.hidden, false);
+  assert.deepEqual(items(), ["bp-transfer", "bp-keep"]);
+  assert.equal(d.activeElement, q(".bp-transfer"));
+  click(".bp-actions-toggle");
+  click(".bp-before");
+  assert.deepEqual(nav(), four);
+  click(".bp-actions-toggle");
+  assert.deepEqual(items(), [
+    "bp-transfer",
+    "bp-keep",
+    "bp-locate",
+    "bp-reset",
+  ]);
+  click(".bp-locate");
+  assert.ok(menu.hidden);
+  assert.equal(d.activeElement, q(".bp-actions-toggle"));
+  assert.equal(panel.querySelectorAll("p").length, 4);
+  click(".bp-reset");
+  assert.equal(panel.querySelectorAll("p").length, 1);
+  assert.deepEqual(items(), ["bp-transfer", "bp-keep"]);
+  click(".bp-whole");
+  assert.deepEqual(nav(), ["上一章", "下一章", "返回原节", "更多 ⋯"]);
+  assert.deepEqual(items(), ["bp-transfer", "bp-keep", "bp-locate"]);
+  click(".bp-next-chapter");
+  assert.deepEqual(items(), ["bp-transfer", "bp-keep"]);
+  click(".bp-return");
+  assert.deepEqual(nav(), four);
+  click(".bp-pin");
+  click(".bp-pinned .bp-keep");
+  await settle();
+  assert.ok(menu.hidden);
+  assert.ok(panel.isConnected);
+  assert.equal(q(".bp-reader strong").textContent, "彼得后书 1:5");
+  assert.equal(d.querySelector(".bp-reader .bp-actions-toggle"), null);
+  close();
+});
+
+test("v0.4.2 四键: Escape and IME, copy and picker overlays, two inline previews and preferred order", async () => {
+  const { refs, q, d, w, click, close } = await readingHost(
+    { keep: true },
+    recommended,
+  );
+  refs()[0].click();
+  refs()[1].click();
+  const [one, two] = d.querySelectorAll(".bp-inline");
+  const toggle = one.querySelector(".bp-actions-toggle");
+  toggle.click();
+  const menu = one.querySelector(".bp-action-menu");
+  const other = two.querySelector(".bp-action-menu");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(d.activeElement, one.querySelector(".bp-keep"));
+  assert.ok(other.hidden);
+  const esc = (composing: boolean) =>
+    d.activeElement.dispatchEvent(
+      new w.KeyboardEvent("keydown", {
+        bubbles: true,
+        key: "Escape",
+        isComposing: composing,
+      }),
+    );
+  esc(true);
+  assert.equal(menu.hidden, false);
+  esc(false);
+  assert.ok(menu.hidden);
+  assert.equal(d.activeElement, toggle);
+  toggle.click();
+  click(".bp-more");
+  assert.ok(menu.hidden);
+  assert.ok(q(".bp-copy-menu"));
+  esc(false);
+  toggle.click();
+  click(".bp-title");
+  assert.ok(menu.hidden);
+  assert.ok(q(".bp-picker"));
+  esc(false);
+  two.querySelector(".bp-actions-toggle").click();
+  assert.equal(other.hidden, false);
+  assert.ok(menu.hidden);
+  close();
+});
+
+test("v0.4.2 四键: menu first on Escape, independent extension preferences, no dead buttons", async () => {
+  for (const enabled of [false, true]) {
+    const host = await loadPlugin(
+      new Map<string, unknown>([
+        [displayKey, classic],
+        [contextKey, { enabled, before: 10, after: 12, navigation: "reset" }],
+      ]),
+    );
+    const { refs, d, w, close } = host;
+    refs()[1].click();
+    const panel = d.querySelector(".bp-popover");
+    const labels = [
+      ...panel.querySelectorAll(".bp-nav button:not([hidden])"),
+    ].map((b) => b.textContent);
+    assert.deepEqual(
+      labels,
+      enabled
+        ? ["↑ 前 10 条", "↓ 后 12 条", "整章", "更多 ⋯"]
+        : ["整章", "更多 ⋯"],
+    );
+    if (enabled) panel.querySelector(".bp-after").click();
+    const toggle = panel.querySelector(".bp-actions-toggle");
+    toggle.click();
+    assert.equal(panel.querySelector(".bp-action-menu .bp-locate"), null);
+    assert.equal(
+      !!panel.querySelector(".bp-action-menu .bp-reset:not([hidden])"),
+      enabled,
+    );
+    const esc = () =>
+      d.activeElement.dispatchEvent(
+        new w.KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
+      );
+    esc();
+    assert.equal(d.activeElement, toggle);
+    assert.ok(panel.isConnected);
+    esc();
+    assert.ok(!panel.isConnected);
+    close();
+  }
 });

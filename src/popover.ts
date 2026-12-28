@@ -1,3 +1,5 @@
+import type { Reader } from "./reader";
+import type { ReaderOptions } from "./reader-options";
 import { picker } from "./picker";
 import {
   chapterReference,
@@ -13,6 +15,8 @@ import { readContext, type ContextOptions } from "./preferences";
 interface Panel {
   fromDoubleTap: boolean;
   pane: HTMLElement | null;
+  leaf: HTMLElement | null;
+  source?: () => boolean;
   observer?: ResizeObserver;
   anchor: HTMLElement;
   raw: string;
@@ -25,7 +29,7 @@ interface Panel {
 // unrelated temporary window. Consume only the matching scroll position.
 const adjustments = new WeakMap<Element, number>();
 
-function bookmark(body: HTMLElement) {
+export function bookmark(body: HTMLElement) {
   const top = body.getBoundingClientRect().top;
   const first = Array.from(
     body.querySelectorAll<HTMLElement>("p[data-verse]"),
@@ -37,7 +41,7 @@ function bookmark(body: HTMLElement) {
     scroll: body.scrollTop,
   };
 }
-function restore(
+export function restore(
   body: HTMLElement,
   point: { key?: string; scroll: number; offset: number },
   screenTop?: number,
@@ -67,6 +71,62 @@ function restore(
     adjustments.set(scroller, scroller.scrollTop);
 }
 
+// Keep this disclosure inside its own preview, including in a popout document.
+function previewActions(box: HTMLElement, nav: HTMLElement) {
+  const doc = box.ownerDocument;
+  const trigger = doc.createElement("button");
+  trigger.className = "bp-actions-toggle";
+  trigger.textContent = "更多 ⋯";
+  trigger.setAttribute("aria-expanded", "false");
+  const menu = doc.createElement("div");
+  menu.className = "bp-action-menu";
+  menu.setAttribute("role", "group");
+  menu.setAttribute("aria-label", "更多操作");
+  menu.hidden = true;
+  nav.append(trigger);
+  box.append(menu);
+  function hide(restoreFocus = false) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus && box.isConnected && !box.hidden)
+      trigger.focus({ preventScroll: true });
+  }
+  trigger.onclick = () => {
+    if (!menu.hidden) return hide(true);
+    menu.style.setProperty(
+      "--bp-nav-height",
+      box.clientHeight - nav.offsetTop + "px",
+    );
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    menu.scrollTop = 0;
+    menu
+      .querySelector<HTMLButtonElement>("button:not([hidden])")
+      ?.focus({ preventScroll: true });
+  };
+  menu.onkeydown = trigger.onkeydown = (e) => {
+    if (menu.hidden) return;
+    if (e.isComposing || e.keyCode === 229 || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    hide(true);
+  };
+  box.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget as Node | null;
+    if (to && to !== trigger && !menu.contains(to)) hide();
+  });
+  box.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target as Node;
+      if (!menu.contains(target) && !trigger.contains(target)) hide();
+    },
+    true,
+  );
+  return { menu, trigger, hide };
+}
+
 function buildBody(
   box: HTMLElement,
   ctx: PassageContext,
@@ -75,6 +135,8 @@ function buildBody(
   options: ContextOptions,
   save: () => void,
   layout: () => void,
+  prefs?: ReaderOptions,
+  reader = false,
 ) {
   const doc = box.ownerDocument;
   const body = doc.createElement("div");
@@ -88,10 +150,12 @@ function buildBody(
   const nav = doc.createElement("div");
   nav.className = "bp-nav";
   box.append(nav);
+  const compact = !!prefs && !reader;
   const enabled = options.enabled;
   let selection: HTMLElement | undefined;
   function showPicker() {
     if (selection) return;
+    actions?.hide();
     const cancel = () => {
       if (!ctx.chapter)
         return box.querySelector<HTMLButtonElement>(".bp-close")!.click();
@@ -103,12 +167,18 @@ function buildBody(
       doc,
       ctx.active.book,
       ctx.chapter,
-      (ref) => {
+      (ref, point) => {
         ctx.navigate(ref);
         refresh();
+        if (point) restore(body, point);
         title.focus({ preventScroll: true });
       },
       cancel,
+      prefs,
+      reader,
+      ctx.active.kind === "verses"
+        ? ctx.active.ranges[0].start.verse
+        : undefined,
     );
     box.append(selection);
     box.classList.add("bp-choosing");
@@ -129,6 +199,7 @@ function buildBody(
     }
   }
   function hidePicker() {
+    selection?.dispatchEvent(new doc.defaultView!.Event("bp-dispose"));
     selection?.remove();
     selection = undefined;
     box.classList.remove("bp-choosing");
@@ -137,6 +208,7 @@ function buildBody(
   function refresh() {
     hidePicker();
     render();
+    prefs?.visit(ctx);
     body.scrollTop = 0;
     nav.scrollLeft = 0;
     layout();
@@ -169,7 +241,7 @@ function buildBody(
     layout();
     restore(body, point, before ? point.top : undefined);
   }
-  const whole = button("whole", "查看整章", () => {
+  const whole = button("whole", compact ? "整章" : "查看整章", () => {
     ctx.navigate(chapterReference(ctx.active.book, [ctx.chapter]));
     refresh();
   });
@@ -209,12 +281,21 @@ function buildBody(
           layout();
           body.scrollTop = 0;
         });
+  const actions = compact ? previewActions(box, nav) : undefined;
+  if (actions) {
+    whole.setAttribute("aria-label", "查看整章");
+    nav.classList.add("bp-preview-nav");
+  }
   if (enabled) {
     controls.append(previous, next);
-    if (locate) controls.append(locate);
-    if (reset) controls.append(reset);
-    nav.append(controls);
+    const secondary = actions?.menu ?? controls;
+    if (locate) secondary.append(locate);
+    if (reset) secondary.append(reset);
+    if (actions) nav.prepend(controls);
+    else nav.append(controls);
   }
+  for (const command of [locate, reset, back])
+    command?.addEventListener("click", () => actions?.hide(true));
 
   function render() {
     const { rows, gaps } = ctx.current;
@@ -227,13 +308,21 @@ function buildBody(
     nextChapter.disabled = !ctx.neighbor(1);
     back.hidden = ctx.atOrigin;
     previous.hidden = next.hidden = chapter;
-    if (reset) reset.hidden = chapter;
+    if (actions) {
+      // In chapter mode keep the return trip one tap away. A verse picked
+      // from a different passage must still have only four primary actions.
+      if (chapter) nav.insertBefore(back, actions.trigger);
+      else actions.menu.append(back);
+      back.textContent =
+        chapter && ctx.ref.kind === "verses" ? "返回原节" : "返回原引用";
+    }
+    if (reset) reset.hidden = chapter || (compact && !ctx.extended);
     if (locate) {
       const first = ctx.originals.values().next().value;
       locate.hidden = chapter
         ? ctx.ref.kind !== "verses" ||
           !rows.some((row) => ctx.key(row) === first)
-        : !ctx.atOrigin;
+        : !ctx.atOrigin || (compact && !ctx.extended);
     }
     if (ctx.active.kind === "book") showPicker();
     updateCopy();
@@ -289,10 +378,40 @@ function buildBody(
     body.replaceChildren(fragment);
   }
   render();
-  return body;
+  return { body, actions };
 }
 
 export class Popover {
+  reader?: Reader;
+  private covered = false;
+  cover(value: boolean, target?: HTMLElement) {
+    const source = (this.pinned ?? this.temporary)?.leaf;
+    // Side-by-side panes can remain visible while the reader has focus.
+    if (
+      target &&
+      source &&
+      (target.ownerDocument !== source.ownerDocument ||
+        (source.closest(".workspace-tabs") !==
+          target.closest(".workspace-tabs") &&
+          source.getClientRects().length))
+    )
+      value = false;
+    if (value === this.covered) return;
+    this.covered = value;
+    for (const p of [this.pinned, this.temporary]) {
+      if (p) p.box.hidden = value;
+    }
+    if (!value) this.resize();
+  }
+  prune() {
+    for (const panel of [this.temporary, this.pinned]) {
+      if (
+        panel &&
+        (panel.source ? !panel.source() : panel.leaf && !panel.leaf.isConnected)
+      )
+        this.remove(panel);
+    }
+  }
   private pinned?: Panel;
   private temporary?: Panel;
   private doc?: Document;
@@ -329,7 +448,13 @@ export class Popover {
   }
   private outside = (e: Event) => {
     const target = e.target as Node;
-    if ((target as Element).closest?.(".bp-inline")) return;
+    if (
+      this.covered ||
+      (target as Element).closest?.(
+        ".bp-inline, .bp-reader, .workspace-tab-header, .workspace-tab-header-container",
+      )
+    )
+      return;
     if (
       !this.inside(target) &&
       !this.temporary?.anchor.contains(target) &&
@@ -338,7 +463,11 @@ export class Popover {
       this.dismiss();
   };
   private scroll = (e: Event) => {
-    if ((e.target as Element).closest?.(".bp-inline")) return;
+    if (
+      this.covered ||
+      (e.target as Element).closest?.(".bp-inline, .bp-reader")
+    )
+      return;
     if (this.inside(e.target as Node)) return;
     const scroller =
       e.target === this.doc ? this.doc.scrollingElement : (e.target as Element);
@@ -351,13 +480,25 @@ export class Popover {
     else this.dismiss();
   };
   private key = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.isComposing) return;
-    if ((e.target as Element).closest?.(".bp-copy-menu, .bp-picker")) return;
+    if (
+      this.covered ||
+      e.key !== "Escape" ||
+      e.isComposing ||
+      e.keyCode === 229
+    )
+      return;
+    if (
+      (e.target as Element).closest?.(
+        ".bp-copy-menu, .bp-picker, .bp-reader, .bp-action-menu, .bp-actions-toggle[aria-expanded=true]",
+      )
+    )
+      return;
     e.preventDefault();
     e.stopPropagation();
     this.remove(this.temporary ?? this.pinned!, true);
   };
   private resize = () => {
+    if (this.covered) return;
     if (this.temporary && !this.temporary.anchor.isConnected) this.dismiss();
     this.layout(true);
   };
@@ -366,12 +507,20 @@ export class Popover {
     if (this.temporary === panel) this.temporary = undefined;
     const { anchor, box } = panel;
     panel.observer?.disconnect();
+    box
+      .querySelector(".bp-picker")
+      ?.dispatchEvent(new box.ownerDocument.defaultView!.Event("bp-dispose"));
     box.remove();
     if (anchor.getAttribute("aria-haspopup") === "dialog")
       anchor.setAttribute("aria-expanded", "false");
     if (!this.pinned && !this.temporary) this.listen();
     else if (this.mobile) this.layout(true);
-    if (restore && !panel.fromDoubleTap && anchor.isConnected)
+    if (
+      restore &&
+      !panel.fromDoubleTap &&
+      anchor.isConnected &&
+      !(this.mobile && anchor.closest(".cm-content"))
+    )
       (anchor.closest<HTMLElement>(".cm-content") ?? anchor).focus({
         preventScroll: true,
       });
@@ -434,7 +583,13 @@ export class Popover {
     const w = right - left,
       h = bottom - top;
     if (w <= 0 || h <= 0) {
-      if (!opening && panel.pane) this.close();
+      if (
+        !opening &&
+        panel.pane &&
+        !this.covered &&
+        !this.reader?.transitioning
+      )
+        this.close();
       return false;
     }
     const both = this.pinned && this.temporary;
@@ -542,7 +697,7 @@ export class Popover {
     collapse: () => void,
     measure?: () => void,
   ) {
-    const { box, body, pin, close, ctx } = this.content(
+    const { box, body, pin, close, ctx, actions } = this.content(
       anchor.ownerDocument,
       ref,
       undefined,
@@ -553,6 +708,8 @@ export class Popover {
     close.textContent = "收起";
     close.setAttribute("aria-label", "收起");
     close.onclick = collapse;
+    if (actions) this.reader?.actions(actions, body, ctx, collapse);
+    this.reader?.prefs.visit(ctx);
     pin.title = "钉住";
     pin.setAttribute("aria-label", pin.title);
     pin.onclick = () => {
@@ -572,11 +729,22 @@ export class Popover {
     return box;
   }
 
-  private content(
+  context(ref: ScriptureReference) {
+    const opts = this.options;
+    const auto = opts.enabled && opts.automatic;
+    return new PassageContext(
+      ref,
+      auto ? opts.autoBefore : 0,
+      auto ? opts.autoAfter : 0,
+    );
+  }
+
+  content(
     doc: Document,
     ref: ScriptureReference,
     transfer?: PassageContext,
     measure?: () => void,
+    reader = false,
   ) {
     const box = doc.createElement("section");
     box.className = this.mobile ? "bp-panel bp-mobile" : "bp-panel";
@@ -611,19 +779,22 @@ export class Popover {
     header.append(group, copy, pin, close);
     box.append(header);
     const opts = this.options;
-    const auto = opts.enabled && opts.automatic;
-    const ctx =
-      transfer ??
-      new PassageContext(
-        ref,
-        auto ? opts.autoBefore : 0,
-        auto ? opts.autoAfter : 0,
-      );
-    const body = buildBody(box, ctx, copy, this.format, opts, this.save, () => {
-      if (box.classList.contains("bp-popover")) this.layout(true);
-      else measure?.();
-    });
-    return { box, body, pin, close, ctx };
+    const ctx = transfer ?? this.context(ref);
+    const { body, actions } = buildBody(
+      box,
+      ctx,
+      copy,
+      this.format,
+      opts,
+      this.save,
+      () => {
+        if (box.classList.contains("bp-popover")) this.layout(true);
+        else measure?.();
+      },
+      this.reader?.prefs,
+      reader,
+    );
+    return { box, body, pin, close, ctx, actions };
   }
 
   private open(
@@ -633,11 +804,17 @@ export class Popover {
     transfer?: PassageContext,
   ) {
     const doc = anchor.ownerDocument;
-    const { box, body, pin, close } = this.content(doc, ref, transfer);
+    const { box, body, pin, close, ctx, actions } = this.content(
+      doc,
+      ref,
+      transfer,
+    );
     box.classList.add("bp-popover");
     box.setAttribute("role", "dialog");
     const panel: Panel = {
       fromDoubleTap,
+      leaf: anchor.closest<HTMLElement>(".workspace-leaf"),
+      source: this.reader?.source(anchor),
       pane: this.mobile
         ? anchor.closest<HTMLElement>(".workspace-leaf-content")
         : null,
@@ -647,6 +824,8 @@ export class Popover {
       pin,
       owner: anchor.closest<HTMLElement>(".cm-editor") ?? anchor,
     };
+    if (actions)
+      this.reader?.actions(actions, body, ctx, () => this.remove(panel));
     pin.onclick = () => this.toggle(panel);
     close.onclick = () => this.remove(panel, true);
     if (this.doc && this.doc !== doc) this.close();
@@ -678,6 +857,7 @@ export class Popover {
     if (anchor.getAttribute("aria-haspopup") === "dialog")
       anchor.setAttribute("aria-expanded", "true");
     if (transfer) this.toggle(panel);
+    this.reader?.prefs.visit(ctx);
     this.listen(doc);
     return { body };
   }

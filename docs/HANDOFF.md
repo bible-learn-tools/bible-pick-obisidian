@@ -1,26 +1,31 @@
 # Bible Peek 开发交接
 
-**v0.4.1「整章引用与章节导航」用户验收通过。** 2026-12-27 完成自动化、浏览器复验与本地打包。功能分支为 `feat/v0.4.1`，尚未合入主分支。
+**v0.4.2「单一阅读器与笔记联动」四键版已完成本地打包，macOS 真机部分通过。** 2026-12-28，分支 `feat/v0.4.2`，未合并或发布。
 
 ## 交接基线
 
-- 仓库 [bible-learn-tools/bible-pick-obisidian](https://github.com/bible-learn-tools/bible-pick-obisidian)。`master` 仍在 `9d9edb6`，`feat/v0.4.0` 已保存本地基线 `a8a21fb`。从该提交创建 `feat/v0.4.1`，本版新增 [picker.ts](../src/picker.ts) 和[测试报告](test-reports/测试报告-v0.4.1.md)。
-- 先读[协作规则](../AGENTS.md)、[路线图](ROADMAP.md)、[目标需求](prd/PRD-v0.4.1.md)、[验收清单](test-reports/验收清单-v0.4.1.md)和[测试报告](test-reports/测试报告-v0.4.1.md)。核对 `git status --short --branch` 和 `git log -3 --oneline`。
-- 插件 ID 仍为 `bible-peek`，源码版本 0.4.1，最低 Obsidian 版本 1.12.0。v0.3.0、v0.4.0 和 v0.4.1 的 ZIP 与校验文件保留在本地 `releases/` 下，未随源码提交。
-- 两个独立库已更新至 v0.4.1，附「真机验收-v0.4.1」练习笔记。此前用户已在 Mac 重载并确认 v0.4.0 设置，完整真机验收仍待完成。详见[上版记录](test-reports/测试报告-v0.4.0.md)。
+- 仓库 [bible-learn-tools/bible-pick-obisidian](https://github.com/bible-learn-tools/bible-pick-obisidian)。开始时核对本地与远端 `feat/v0.4.1` 同为 `2bea0cc`，包含 v0.4.0 基线 `a8a21fb`。两边均无 `feat/v0.4.2`，据此从 `2bea0cc` 创建本地分支。`master` 在 `9d9edb6`。v0.4.1 已通过[用户验收](test-reports/测试报告-v0.4.1.md)。
+- 接手先读[协作规则](../AGENTS.md)、[路线图](ROADMAP.md)、[本版需求](prd/PRD-v0.4.2.md)、[验收清单](test-reports/验收清单-v0.4.2.md)及[测试报告](test-reports/测试报告-v0.4.2.md)。核对 `git status --short --branch` 与 `git log -3 --oneline`，按测试报告区分同版本的两个安装包。
+- 插件 ID 仍为 `bible-peek`，最低 Obsidian 1.12.0。manifest、package 与锁文件的项目版本已更新到 0.4.2。两个独立库均已更新到 v0.4.2，附「真机验收-v0.4.2」练习笔记。保留 `releases/` 下 v0.3.0、v0.4.0、v0.4.1、v0.4.2 四份未跟踪 ZIP 和校验文件，避免覆盖或混入提交。
 
-## 实现与复验
+## 本版实现
 
-| 位置 | 当前实现 |
+| 位置 | 当前行为 |
 | --- | --- |
-| [data.mjs](../scripts/data.mjs)、[scripture.ts](../src/scripture.ts) | 先校验原索引，再按章分块。离线按章解码，合写行共享标识。完整卷名与别名优先，节级、章节、卷入口分别处理。 |
-| [context.ts](../src/context.ts) | 原引用、首次范围、当前页与指定顺序分开，翻章替换正文，同卷选节保持稳定。 |
-| [picker.ts](../src/picker.ts)、[popover.ts](../src/popover.ts) | 共用卷章节选择器、标题、定位、返回和翻章按钮。节级上下文延伸沿用原有开关。 |
-| [copy.ts](../src/copy.ts)、[preferences.ts](../src/preferences.ts) | 选节优先，四种范围和三种内容。整章默认范围 `chapterScope` 与节级范围分开，仍存于本机当前库的 `bible-peek:context`。共享标注格式及样式不变。 |
+| [reader.ts](../src/reader.ts) | 桌面使用原生弹出窗口，移动端用可返回的全屏窗口。窗口与标签页复用阅读状态。仅预览可发起打开，成功挂载后才处理来源。跟随不激活标签页，后台定位延迟至可见。 |
+| [reader-options.ts](../src/reader-options.ts) | 本机当前库的 `bible-peek:reader` 保存偏好、窗口参数、最后位置及最近 20 章。默认独立阅读、窗口优先、转移优先，三项继承开启。锁定和选节仅在会话中生效。 |
+| [main.ts](../src/main.ts)、[popover.ts](../src/popover.ts) | 根据笔记、模式与来源视图判断清理时机。阅读器往返和空文件事件保留来源。速览停用和插件卸载释放阅读器。 |
+| [reading.ts](../src/reading.ts)、[editor.ts](../src/editor.ts) | 复用现有点击与双击保护。跟随失败回到原地预览，光标命令只预览。 |
+| [context.ts](../src/context.ts)、[picker.ts](../src/picker.ts)、[styles.css](../styles.css) | 上下文快照与选节分开处理。跟随返回原卷保留选择，复制仅用当前卷。按容器宽度在 560 CSS 像素处切换分步和三列布局。 |
+| [obsidian.ts](../tests/obsidian.ts)、[suite.ts](../tests/suite.ts) | 模拟多文档、标签页、文件与焦点事件、异步失败和销毁。浏览器组件页可模拟两类载体。 |
 
-Mac 上 Node.js 22.22.3。依赖已就绪时运行 `npm test`，全新工作区先执行 `npm ci --ignore-scripts`。构建会重写 `data/source.json`，本次无差异。v0.4.0 基线 48/48，已有安装包 7/7。本版 `npm run release` 功能测试 56/56、安装包测试 7/7 通过。用 `npm run preview` 复验浏览器组件。
+## 验证与下一阶段
 
-本次用户反馈为整体验收通过，未提供逐项设备结果。后续合并或发布按授权进行。再次打包会覆盖同版本归档。仅在独立测试库复验 Mac、Windows、iPhone 与 iPad，保持[示例笔记](../示例笔记.md)原始字节不变。分设备补录真机证据，重点检查输入法、滚动选词、键盘、撤销、断网重启及同步。
+- 2026-12-28 四键版在独立目录打包，功能 74/74、安装包 7/7 通过。预览库已备份、更新并重载。四键版 ZIP 摘要以测试报告为准，原 releases/v0.4.2 和两个演示库仍为七键版。下条为七键版历史记录。
+
+- 在 macOS 15.0、Node.js 22.22.3 运行 `npm test`，71/71 通过。用构建目录复验 5 项宿主行为，5/5 通过。用 `npm run preview` 和独立 Chrome 配置复验桌面与移动布局。2026-12-28 运行 `npm run release`，功能测试 71/71、安装包测试 7/7 通过。[底本说明](../data/source.json) 无差异，三份示例笔记及旧归档摘要保持原值。
+- 用户确认网页预览五项和 macOS 真机四项，具体范围见测试报告。验收到选节继承与独立性为止。若恢复验收，从 09-2 多窗口共存与清理开始。构建请使用独立目录，保护既有归档、配置与示例笔记。
+- Windows、iPhone、iPad 尚未真机验收，macOS 仍有未测项目。特别检查跨原生窗口及标签页的事件顺序、滚动位置、键盘与中文输入法、选词、分屏、撤销、系统断网和恢复同步。
 
 ## 评审结论速查
 
@@ -42,6 +47,6 @@ Mac 上 Node.js 22.22.3。依赖已就绪时运行 `npm test`，全新工作区�
 ## 后续版本容易遗漏的检查
 
 - [v0.4.1](prd/PRD-v0.4.1.md) 已将 `【创12】` 改为正例，`【创12:】` 仍无效。整卷打开选择器，跨卷继续分括号。
-- [v0.4.2](prd/PRD-v0.4.2.md) 实现同一阅读器的窗口与标签页切换。当前 `active-leaf-change`、`file-open` 会清理浮窗，需避免误关钉住窗。补充 [Obsidian 模拟环境](../tests/obsidian.ts) 与真实客户端验证。完整独立入口后续再议。
+- [v0.4.2](prd/PRD-v0.4.2.md) 已区分阅读器往返和换笔记。真实客户端重点观察 `active-leaf-change`、`file-open`、`layout-change` 的先后顺序及空文件事件。独立入口后续再议。
 - [v0.4.3](prd/PRD-v0.4.3.md) 区分主动转入与跟随跳转，验证替换保护、跨卷排序、复制失败及清空后重启。
 - [v0.4.4](prd/PRD-v0.4.4.md) 验证跨卷边界、长篇按需加载、逻辑范围复制和窄屏手势。阅读器、窗口和选节都无需外部云服务。

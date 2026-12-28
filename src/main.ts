@@ -7,6 +7,7 @@ import {
   PluginSettingTab,
   Setting,
 } from "obsidian";
+import { Reader, readerType } from "./reader";
 import { Popover } from "./popover";
 import { editorSupport } from "./editor";
 import { decorateReading } from "./reading";
@@ -81,6 +82,7 @@ export default class BiblePeek extends Plugin {
       context,
       saveContext,
     );
+    const reader = new Reader(this, popup);
     const local = this.app.loadLocalStorage(storageKey);
     let enabled = local !== false;
     const previous = this.app.loadLocalStorage(displayKey);
@@ -155,6 +157,7 @@ export default class BiblePeek extends Plugin {
     const setEnabled = (value: boolean) => {
       if (enabled === value) return;
       enabled = value;
+      if (!enabled) reader.close();
       dismiss();
       for (const refresh of fragments) refresh();
       extensions.length = 0;
@@ -226,6 +229,7 @@ export default class BiblePeek extends Plugin {
                   }),
                 ),
             );
+          reader.prefs.settings(this.containerEl);
           contextSettings(this.containerEl, context, saveContext);
           styleSettings(this.containerEl, store, "reference");
           styleSettings(this.containerEl, store, "body");
@@ -257,25 +261,47 @@ export default class BiblePeek extends Plugin {
       editorCheckCallback: (checking, editor) =>
         enabled && command(checking, editor),
     });
-    const currentMode = () =>
-      this.app.workspace.activeLeaf?.getViewState().state?.mode;
-    let mode = currentMode();
-    this.registerEvent(
-      this.app.workspace.on("active-leaf-change", () => {
-        mode = currentMode();
+    const workspace = this.app.workspace;
+    const current = () => workspace.activeLeaf?.getViewState();
+    let note = workspace.activeLeaf;
+    let path = current()?.state?.file;
+    let mode = current()?.state?.mode;
+    // Reader tabs and intermediate empty leaves can emit file-open(null).
+    // Retain the last actual note identity across those transitions.
+    const sync = (file?: string) => {
+      const view = current();
+      popup.prune();
+      if (view?.type === readerType) {
+        cancelTouches();
+        reader.shown(workspace.activeLeaf!);
+        return;
+      }
+      const next = file ?? view?.state?.file;
+      const nextMode = view?.state?.mode;
+      if (!next && !nextMode) return;
+      if (
+        (path && next && next !== path) ||
+        (nextMode &&
+          nextMode !== mode &&
+          (!note || workspace.activeLeaf === note))
+      )
         dismiss();
-      }),
-    );
+      note = workspace.activeLeaf;
+      if (next) path = next;
+      if (nextMode) mode = nextMode;
+      if (!reader.fullscreen) popup.cover(false);
+    };
     this.registerEvent(
-      this.app.workspace.on("layout-change", () => {
-        const next = currentMode();
-        if (next !== mode) dismiss();
-        mode = next;
+      workspace.on("active-leaf-change", () => {
+        cancelTouches();
+        sync();
       }),
     );
-    this.registerEvent(this.app.workspace.on("file-open", dismiss));
+    this.registerEvent(workspace.on("layout-change", () => sync()));
+    this.registerEvent(workspace.on("file-open", (file) => sync(file?.path)));
     this.register(() => {
       enabled = false;
+      reader.close();
       dismiss();
       for (const refresh of fragments) refresh();
       fragments.clear();

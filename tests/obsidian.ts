@@ -12,6 +12,11 @@ export const editorInfoField = StateField.define({
 // Minimal host surface for exercising plugin startup, commands and the first-use dialog.
 export const Platform = { isMobile: false };
 export class Plugin {
+  app!: {
+    workspace: TestWorkspace;
+    loadLocalStorage: (key: string) => unknown;
+    saveLocalStorage: (key: string, value: unknown) => void;
+  };
   commands = new Map();
   cleanups: (() => void)[] = [];
   register(fn: () => void) {
@@ -20,7 +25,13 @@ export class Plugin {
   addCommand(cmd: { id: string }) {
     this.commands.set(cmd.id, cmd);
   }
-  registerEvent() {}
+  registerEvent(ref?: () => void) {
+    if (ref) this.register(ref);
+  }
+  registerView(type: string, factory: Function) {
+    this.app.workspace.factories.set(type, factory);
+    this.register(() => this.app.workspace.factories.delete(type));
+  }
   registerEditorExtension(extension: unknown) {
     this.extension = extension;
   }
@@ -37,9 +48,7 @@ export class Plugin {
 export class PluginSettingTab {
   containerEl = document.createElement("div");
 }
-export class MarkdownRenderChild {
-  register() {}
-}
+export class MarkdownRenderChild extends Plugin {}
 export class Notice {}
 export class Modal {
   contentEl = document.createElement("dialog");
@@ -133,5 +142,114 @@ export class Setting {
       },
     });
     return this;
+  }
+}
+
+// Simulate host lifecycle independently from the reading and CodeMirror DOM.
+export class ItemView {
+  contentEl: HTMLElement;
+  containerEl: HTMLElement;
+  constructor(readonly leaf: TestLeaf) {
+    this.containerEl = leaf.root;
+    this.contentEl = leaf.root.ownerDocument.createElement("div");
+    this.contentEl.className = "view-content";
+    leaf.root.append(this.contentEl);
+  }
+}
+export class TestLeaf {
+  view: any;
+  type = "markdown";
+  mode = "preview";
+  file = "练习.md";
+  constructor(
+    readonly host: TestWorkspace,
+    readonly root: HTMLElement,
+  ) {
+    this.view = { containerEl: root };
+  }
+  getViewState() {
+    return {
+      type: this.type,
+      state:
+        this.type === "markdown" ? { mode: this.mode, file: this.file } : {},
+    };
+  }
+  async setViewState({ type }: { type: string }) {
+    this.type = type;
+    this.view = this.host.factories.get(type)!(this);
+    await this.view.onOpen?.();
+    await this.host.opening?.(this);
+    this.host.emit("layout-change");
+  }
+  detach() {
+    if (!this.host.leaves.delete(this)) return;
+    this.view.onClose?.();
+    this.root.remove();
+    if (this.host.activeLeaf === this) this.host.setActiveLeaf(this.host.note);
+    this.host.emit("layout-change");
+  }
+}
+export class TestWorkspace {
+  factories = new Map<string, Function>();
+  events = new Map<string, Set<Function>>();
+  leaves = new Set<TestLeaf>();
+  rootSplit = {};
+  note: TestLeaf;
+  activeLeaf: TestLeaf;
+  opening?: (leaf: TestLeaf) => Promise<void>;
+  windowDocument?: Document;
+  bounds?: unknown;
+  constructor(root: HTMLElement) {
+    this.activeLeaf = this.note = new TestLeaf(this, root);
+    this.leaves.add(this.note);
+  }
+  updateOptions() {}
+  onLayoutReady(fn: Function) {
+    fn();
+  }
+  on(name: string, fn: Function) {
+    if (!this.events.has(name)) this.events.set(name, new Set());
+    const set = this.events.get(name)!;
+    set.add(fn);
+    return () => set.delete(fn);
+  }
+  emit(name: string, ...args: unknown[]) {
+    for (const fn of this.events.get(name) ?? []) fn(...args);
+  }
+  getLeavesOfType(type: string) {
+    return [...this.leaves].filter((l) => l.type === type);
+  }
+  iterateAllLeaves(fn: Function) {
+    this.leaves.forEach((l) => fn(l));
+  }
+  getMostRecentLeaf() {
+    return this.note;
+  }
+  setActiveLeaf(leaf: TestLeaf) {
+    this.activeLeaf = leaf;
+    this.emit("active-leaf-change", leaf);
+    this.emit(
+      "file-open",
+      leaf.type === "markdown" ? { path: leaf.file } : null,
+    );
+  }
+  async revealLeaf(leaf: TestLeaf) {
+    this.setActiveLeaf(leaf);
+  }
+  getLeaf(kind: string) {
+    const doc =
+      (kind === "window" && this.windowDocument) ||
+      this.note.root.ownerDocument;
+    const el = doc.createElement("aside");
+    el.className = "mock-" + kind;
+    doc.body.append(el);
+    const leaf = new TestLeaf(this, el);
+    leaf.type = "empty";
+    this.leaves.add(leaf);
+    return leaf;
+  }
+  openPopoutLeaf(bounds: unknown) {
+    this.bounds = bounds;
+    return this.getLeaf("window");
   }
 }

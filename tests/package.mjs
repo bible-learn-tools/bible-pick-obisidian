@@ -88,6 +88,8 @@ class Plugin {
         return {};
       },
       updateOptions: () => {},
+      onLayoutReady: (fn) => fn(),
+      getLeavesOfType: () => [],
     },
   };
   async loadData() {
@@ -108,6 +110,7 @@ class Plugin {
     this.extension = extension;
   }
   registerEvent() {}
+  registerView() {}
   register(callback) {
     this.cleanup.push(callback);
   }
@@ -190,6 +193,7 @@ class Setting {
 const host = {
   obsidian: {
     Plugin,
+    ItemView: class {},
     Modal: class {
       contentEl = document.createElement("dialog");
       setTitle(name) {
@@ -308,14 +312,14 @@ test("archive integrity and clean offline boot twice with stubbed Obsidian APIs"
     long.click();
     assert.equal(doc.querySelectorAll(".bp-popover").length, 2);
     plugin.app.workspace.activeLeaf = {
-      getViewState: () => ({ state: { mode: "preview" } }),
+      getViewState: () => ({ state: { mode: "preview", file: "练习.md" } }),
     };
     plugin.events["layout-change"]();
     assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
     cross.click();
     doc.querySelector(".bp-pin").click();
     long.click();
-    plugin.events["file-open"]();
+    plugin.events["file-open"]({ path: "另一篇.md" });
     assert.equal(doc.querySelectorAll(".bp-popover").length, 0);
     long.click();
     assert.equal(doc.querySelectorAll(".bp-body p").length, 176);

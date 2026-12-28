@@ -255,10 +255,58 @@
   flex: 1 0 auto;
   padding-inline: 5px;
 }
+.bp-preview-nav {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.bp-preview-nav button {
+  min-width: 44px;
+  padding-inline: 4px;
+}
+.bp-action-menu:not([hidden]) {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 6px;
+  bottom: var(--bp-nav-height, 48px);
+  max-height: calc(100% - var(--bp-nav-height, 48px) - 4px);
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 2px;
+  border-radius: var(--radius-m, 9px);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: var(--shadow-s, 0 3px 12px #0002);
+  background: var(--background-primary);
+}
+.bp-action-menu button {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  padding: 7px 10px;
+  text-align: start;
+  white-space: normal;
+  height: auto;
+}
+.bp-action-menu button:hover,
+.bp-preview-nav .bp-actions-toggle[aria-expanded="true"] {
+  background: var(--background-modifier-hover);
+}
+.bp-action-menu small {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
 .bp-nav button:disabled {
   opacity: 0.45;
 }
-.bp-mobile .bp-nav button {
+.bp-mobile :is(.bp-nav, .bp-action-menu) button {
   min-height: 44px;
 }
 :is(.bp-panel, .bp-sample) .bp-extended p.bp-original {
@@ -421,4 +469,125 @@
 .bp-mobile .bp-picker :is(input, select, button) {
   min-height: 44px;
   font-size: 16px;
+}
+
+/* Reader and picker width belongs to the pane, including split tabs. */
+.bp-panel {
+  container-type: inline-size;
+}
+.bp-panel[hidden],
+.bp-choosing .bp-reader-tools {
+  display: none;
+}
+.bp-reader-host.view-content,
+.bp-reader-host {
+  padding: 0;
+  overflow: hidden;
+  height: 100%;
+  min-height: 0;
+}
+.bp-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-popover, 40);
+  background: var(--background-primary);
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.bp-reader {
+  position: relative;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.bp-reader .bp-body {
+  flex: 1;
+  padding: clamp(12px, 4cqi, 32px) max(18px, calc((100% - 42em) / 2));
+}
+.bp-reader-tools {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--background-secondary);
+  overflow-x: auto;
+}
+.bp-reader-tools button {
+  flex: none;
+}
+.bp-reader-tools .bp-switch {
+  margin-inline-start: auto;
+}
+.bp-panel .bp-reader-tools [aria-pressed="true"],
+.bp-action-menu .bp-default {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.bp-reader.bp-mobile .bp-reader-tools button {
+  min-height: 44px;
+}
+.bp-fullscreen .bp-close {
+  font-size: 14px;
+}
+.bp-picker .bp-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bp-picker :is(.bp-books, .bp-verses) {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  max-height: min(36vh, 20em);
+  overflow: auto;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+}
+.bp-picker .bp-books {
+  grid-template-columns: minmax(0, 1fr);
+}
+.bp-columns button {
+  padding-inline: 4px;
+}
+.bp-picker .bp-columns [aria-pressed="true"] {
+  background: var(--interactive-accent, var(--text-accent));
+  color: var(--text-on-accent, white);
+}
+.bp-picker .bp-columns .bp-chapters {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+@container (width < 560px) {
+  .bp-panel header {
+    padding: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .bp-panel header div {
+    min-width: 74px;
+  }
+  .bp-picker .bp-books,
+  .bp-picker .bp-verses,
+  .bp-picker[data-step="chapter"] :is(.bp-repick, [aria-label="经节"]),
+  .bp-picker[data-step="verse"] .bp-columns .bp-chapters {
+    display: none;
+  }
+  .bp-picker[data-step="verse"] .bp-verses {
+    display: grid;
+  }
+}
+@container (min-width:560px) {
+  .bp-picker .bp-columns {
+    grid-template-columns: minmax(8em, 1fr) 2fr 2fr;
+    gap: 12px;
+  }
+  .bp-picker .bp-columns > div {
+    max-height: min(42vh, 26em);
+  }
+  .bp-picker .bp-pick-actions :is(select, .bp-repick) {
+    display: none;
+  }
+  .bp-picker .bp-pick-actions {
+    justify-content: flex-end;
+  }
 }
